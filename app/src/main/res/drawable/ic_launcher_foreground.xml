@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/ic_adis_logo"
+        android:drawable="@drawable/ic_adis_logo_neon"
         android:gravity="center" />
 </layer-list>
