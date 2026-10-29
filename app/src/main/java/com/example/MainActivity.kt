@@ -112,6 +112,9 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         // Actualizar estados de requisitos en el Dashboard (verde/rojo)
         viewModel.checkPermissions()
+        if (Settings.canDrawOverlays(this)) {
+            try { startService(Intent(this, AdisFloatingOrbService::class.java)) } catch (_: Exception) {}
+        }
     }
 
     private fun handleIntent(intent: Intent?) {
