@@ -1062,7 +1062,10 @@ class AdisEngine private constructor(private val context: Context) {
                 onDone.invoke()
             }
         } else {
-            voiceManager.speak(text) {\n                _assistantState.value = AssistantState.IDLE\n                WakeWordForegroundService.resumeListening()\n            }
+            voiceManager.speak(text) {
+                _assistantState.value = AssistantState.IDLE
+                WakeWordForegroundService.resumeListening()
+            }
         }
     }
 

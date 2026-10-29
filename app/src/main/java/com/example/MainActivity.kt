@@ -2,7 +2,9 @@ package com.example
 
 import android.content.Intent
 import android.os.Bundle
-import android.provider.DocumentsContract\nimport android.provider.Settings\nimport com.example.service.AdisFloatingOrbService
+import android.provider.DocumentsContract
+import android.provider.Settings
+import com.example.service.AdisFloatingOrbService
 import android.util.Log
 import android.widget.Toast
 import androidx.activity.ComponentActivity
