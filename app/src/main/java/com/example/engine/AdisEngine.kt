@@ -441,11 +441,17 @@ class AdisEngine private constructor(private val context: Context) {
             result.onSuccess { intentResult ->
                 handleIntentResult(intentResult)
             }.onFailure { error ->
-                val fallbackText = "Ocurrió un problema. ${error.message}"
-                speak(fallbackText)
+                // Un error no debe abrir otra sesión de escucha ni repetir la pregunta.
+                wakeWordTimeoutJob?.cancel()
+                voiceManager.stopListening()
+                val fallbackText = "No pude consultar Gemini. Revisa tu conexión o la clave en Ajustes."
+                _statusBannerMessage.value = "Gemini: ${error.message ?: "Error de conexión"}"
                 chatDao.insert(ChatMessage(sender = "adis", text = fallbackText, isError = true))
-                _assistantState.value = AssistantState.IDLE
-                _statusBannerMessage.value = fallbackText
+                speak(fallbackText) {
+                    // Regresar solamente a la espera de la palabra de activación.
+                    _assistantState.value = AssistantState.IDLE
+                    WakeWordForegroundService.resumeListening()
+                }
             }
         }
     }
