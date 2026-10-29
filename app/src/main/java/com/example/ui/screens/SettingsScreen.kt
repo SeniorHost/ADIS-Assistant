@@ -25,6 +25,8 @@ import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -72,6 +74,7 @@ fun SettingsScreen(
     modifier: Modifier = Modifier
 ) {
     val settings by viewModel.settings.collectAsState()
+    val uriHandler = LocalUriHandler.current
     var apiKeyInput by remember(settings.customApiKey) { mutableStateOf(settings.customApiKey) }
     var isKeyVisible by remember { mutableStateOf(false) }
     var keySavedNotice by remember { mutableStateOf(false) }
@@ -117,7 +120,7 @@ fun SettingsScreen(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Cerebro Gemini (API Key)",
+                        text = "Gemini · Información en internet",
                         color = TextPrimary,
                         fontWeight = FontWeight.Bold,
                         fontSize = 15.sp
@@ -127,12 +130,19 @@ fun SettingsScreen(
                 Spacer(modifier = Modifier.height(6.dp))
 
                 Text(
-                    text = "Adis utiliza Gemini 3.5 Flash para comprender órdenes complejas y responder preguntas en español. Puedes usar la clave inyectada por el Secrets panel de AI Studio o escribir una clave personalizada aquí.",
+                    text = "Conecta tu propia API de Gemini para hacer preguntas, investigar temas y consultar información actualizada en internet. Los comandos del teléfono se procesan localmente y no necesitan esta clave. La cuota gratuita tiene límites y algunas búsquedas pueden tener costo.",
                     color = TextSecondary,
                     fontSize = 12.sp,
                     lineHeight = 16.sp
                 )
 
+                TextButton(onClick = { uriHandler.openUri("https://aistudio.google.com/api-keys") }) {
+                    Text("Crear mi API gratuita en Google AI Studio", color = NeonCyan)
+                }
+                Text(
+                    "Cada persona usa su propia cuota. Tu clave se envía a Google al consultar; no la compartas. Los comandos locales siguen funcionando sin ella.",
+                    color = TextSecondary, fontSize = 11.sp
+                )
                 Spacer(modifier = Modifier.height(12.dp))
 
                 OutlinedTextField(
@@ -141,7 +151,7 @@ fun SettingsScreen(
                         apiKeyInput = it
                         keySavedNotice = false
                     },
-                    label = { Text("Clave API de Gemini personalizada") },
+                    label = { Text("Tu clave personal de Gemini") },
                     placeholder = { Text("AIzaSy...") },
                     modifier = Modifier
                         .fillMaxWidth()
@@ -193,7 +203,7 @@ fun SettingsScreen(
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.testTag("save_api_key_button")
                     ) {
-                        Text("Guardar clave", color = Color(0xFF03141F), fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        Text("Guardar mi clave", color = Color(0xFF03141F), fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     }
                 }
             }
@@ -366,7 +376,7 @@ fun SettingsScreen(
             contentAlignment = Alignment.Center
         ) {
             Text(
-                text = "Adis Asistente Personal v1.0 • Android Nativo",
+                text = "Adis Asistente Personal v1.1 • Android Nativo",
                 color = TextMuted,
                 fontSize = 12.sp
             )
