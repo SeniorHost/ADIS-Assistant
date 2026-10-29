@@ -133,7 +133,7 @@ class GeminiManager(
         }
 
         var lastError = "No se recibió una respuesta válida de Gemini."
-        val modelsToTry = listOf(MODEL_NAME, FALLBACK_MODEL_NAME)
+        val modelsToTry = discoverAvailableModels(apiKey).ifEmpty { listOf(MODEL_NAME, FALLBACK_MODEL_NAME) }
         for (modelName in modelsToTry) {
             val result = callGeminiWithModel(modelName, apiKey, trimmedQuery, conversationHistory)
             if (result != null) {
@@ -143,6 +143,43 @@ class GeminiManager(
         }
 
         Result.failure(IllegalStateException(lastError))
+    }
+
+    // Consultar los modelos disponibles para esta clave antes de generar contenido.
+    // Evita depender de nombres de modelos retirados o no habilitados.
+    private fun discoverAvailableModels(apiKey: String): List<String> {
+        return try {
+            val request = Request.Builder()
+                .url(BASE_URL + "?pageSize=100")
+                .header("x-goog-api-key", apiKey)
+                .get()
+                .build()
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return emptyList()
+                val models = JSONObject(response.body?.string().orEmpty()).optJSONArray("models")
+                    ?: return emptyList()
+                val supported = mutableListOf<String>()
+                for (i in 0 until models.length()) {
+                    val model = models.optJSONObject(i) ?: continue
+                    val methods = model.optJSONArray("supportedGenerationMethods") ?: continue
+                    if ((0 until methods.length()).none { methods.optString(it) == "generateContent" }) continue
+                    val name = model.optString("name").removePrefix("models/")
+                    if (name.startsWith("gemini-") && !name.contains("embedding") && !name.contains("image") && !name.contains("tts")) supported.add(name)
+                }
+                supported.sortedWith(compareBy<String> {
+                    when {
+                        it == MODEL_NAME -> 0
+                        it == FALLBACK_MODEL_NAME -> 1
+                        it.contains("flash") && !it.contains("preview") -> 2
+                        it.contains("flash") -> 3
+                        else -> 4
+                    }
+                }).take(5)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "No se pudo consultar la lista de modelos: ${e.message}")
+            emptyList()
+        }
     }
 
     @Volatile private var lastRequestError = "Error desconocido."
