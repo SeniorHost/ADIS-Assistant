@@ -28,12 +28,12 @@ class GeminiManager(
 
     companion object {
         private const val TAG = "GeminiManager"
-        private const val MODEL_NAME = "gemini-3.5-flash"
-        private const val FALLBACK_MODEL_NAME = "gemini-3.1-flash-lite-preview"
+        private const val MODEL_NAME = "gemini-2.5-flash"
+        private const val FALLBACK_MODEL_NAME = "gemini-2.5-flash-lite"
         private const val BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models"
 
         private val SYSTEM_INSTRUCTION = """
-            Eres Adis, una asistente virtual personal en español, ultra breve y precisa.
+            Eres Adis, una asistente virtual personal en español, breve y precisa. Para preguntas de actualidad, usa Google Search si está disponible. No inventes información reciente.
             Tus confirmaciones deben ser de máximo 5 palabras ("Listo", "Llamando a Juan", "Enviado").
             
             Debes responder ÚNICAMENTE con un JSON válido con la siguiente estructura exacta:
@@ -97,7 +97,7 @@ class GeminiManager(
             10. Si es una pregunta o saludo general:
                - tipo: "pregunta"
                - accion: "ninguna"
-               - respuesta: respuesta concisa en español (máximo 1 o 2 oraciones cortas).
+               - respuesta: respuesta informativa en español (2 o 3 oraciones cuando haga falta).
         """.trimIndent()
     }
 
@@ -158,7 +158,7 @@ class GeminiManager(
         val delays = listOf(600L, 1500L, 3000L)
         for (attempt in 0..3) {
             try {
-                val url = "$BASE_URL/$modelName:generateContent?key=$apiKey"
+                val url = "$BASE_URL/$modelName:generateContent"
                 val requestBodyJson = JSONObject().apply {
                     val contentsArray = JSONArray()
                     val recentHistory = history.takeLast(6)
@@ -185,10 +185,10 @@ class GeminiManager(
                         })
                     })
 
+                    put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
                     put("generationConfig", JSONObject().apply {
                         put("temperature", 0.2)
                         put("maxOutputTokens", 300)
-                        put("responseMimeType", "application/json")
                         put("thinkingConfig", JSONObject().apply {
                             put("thinkingLevel", "low")
                         })
@@ -198,6 +198,7 @@ class GeminiManager(
                 val mediaType = "application/json; charset=utf-8".toMediaType()
                 val request = Request.Builder()
                     .url(url)
+                    .header("x-goog-api-key", apiKey)
                     .post(requestBodyJson.toString().toRequestBody(mediaType))
                     .build()
 
@@ -288,7 +289,11 @@ class GeminiManager(
             )
         } catch (e: Exception) {
             Log.w(TAG, "Error parseando JSON de Gemini: ${e.message}. Texto: $rawText")
-            return classifyLocally(rawText)
+            return AdisIntentResult(
+                tipo = IntentType.PREGUNTA,
+                accion = ActionType.NINGUNA,
+                respuesta = rawText.trim().take(1500)
+            )
         }
     }
 
