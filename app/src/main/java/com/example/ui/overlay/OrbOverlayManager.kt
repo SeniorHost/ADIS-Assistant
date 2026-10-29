@@ -63,7 +63,7 @@ class OrbOverlayManager(private val context: Context) {
         scope.launch {
             val engine = AdisEngine.getInstance(context)
             engine.assistantState.collectLatest { state ->
-                val shouldShow = false // Legacy large orb disabled: compact floating service is the only overlay.
+                val shouldShow = state != AssistantState.IDLE
                 if (shouldShow) {
                     showOverlay(engine)
                 } else {

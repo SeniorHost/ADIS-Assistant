@@ -3,8 +3,6 @@ package com.example
 import android.content.Intent
 import android.os.Bundle
 import android.provider.DocumentsContract
-import android.provider.Settings
-import com.example.service.AdisFloatingOrbService
 import android.util.Log
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -114,9 +112,8 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         // Actualizar estados de requisitos en el Dashboard (verde/rojo)
         viewModel.checkPermissions()
-        if (Settings.canDrawOverlays(this)) {
-            try { startService(Intent(this, AdisFloatingOrbService::class.java)) } catch (_: Exception) {}
-        }
+        // Remove the obsolete small top-right orb if it is running from an older install.
+        stopService(Intent(this, com.example.service.AdisFloatingOrbService::class.java))
     }
 
     private fun handleIntent(intent: Intent?) {
