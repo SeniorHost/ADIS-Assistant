@@ -1,48 +1,34 @@
 package com.example.ui.components
 
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.AssistantState
-import com.example.ui.theme.ElectricPurple
-import com.example.ui.theme.NeonCyan
-import com.example.ui.theme.NeonCyanLight
-import com.example.ui.theme.NeonPink
-import com.example.ui.theme.TextMuted
-import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.*
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
+/**
+ * ADIS Living Energy: una sola membrana energética continua.
+ * La forma, la luz y el movimiento cambian suavemente según el estado.
+ */
 @Composable
 fun AssistantOrb(
     state: AssistantState,
@@ -50,327 +36,118 @@ fun AssistantOrb(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val infiniteTransition = rememberInfiniteTransition(label = "orb_animations")
-
-    // Animación suave de respiración para IDLE
-    val idlePulse by infiniteTransition.animateFloat(
-        initialValue = 0.88f,
-        targetValue = 1.05f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(2200, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "idle_pulse"
+    val motion = rememberInfiniteTransition(label = "living_energy")
+    val phase by motion.animateFloat(
+        initialValue = 0f, targetValue = (2f * PI).toFloat(),
+        animationSpec = infiniteRepeatable(tween(6800, easing = LinearEasing)),
+        label = "fluid_phase"
     )
-
-    // Rotación continua para THINKING y SPEAKING
-    val rotationAngle by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(2800, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "rotation"
+    val breath by motion.animateFloat(
+        initialValue = 0f, targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(2700, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "energy_breath"
     )
-
-    // Pulso rápido de ondas para LISTENING y SPEAKING
-    val wavePhase by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1200, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "wave_phase"
+    val energyTarget = when (state) {
+        AssistantState.IDLE -> 0.12f
+        AssistantState.LISTENING -> 0.36f + amplitude.coerceIn(0f, 1f) * 0.60f
+        AssistantState.THINKING -> 0.45f
+        AssistantState.SPEAKING -> 0.66f + amplitude.coerceIn(0f, 1f) * 0.30f
+    }
+    val energy by animateFloatAsState(
+        targetValue = energyTarget,
+        animationSpec = spring(dampingRatio = 0.82f, stiffness = 85f),
+        label = "energy_inertia"
     )
+    val color = when (state) {
+        AssistantState.IDLE -> ElectricPurple
+        AssistantState.LISTENING -> NeonCyan
+        AssistantState.THINKING -> ElectricPurple
+        AssistantState.SPEAKING -> NeonCyanLight
+    }
+    val accent by animateColorAsState(color, tween(850), label = "energy_color")
 
-    Column(
-        modifier = modifier,
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
+    Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
-            modifier = Modifier
-                .size(220.dp)
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = ripple(bounded = false, radius = 110.dp),
-                    onClick = onClick
-                )
-                .testTag("assistant_orb"),
+            modifier = Modifier.size(220.dp).clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = ripple(bounded = false, radius = 110.dp),
+                onClick = onClick
+            ).testTag("assistant_orb"),
             contentAlignment = Alignment.Center
         ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
+            Canvas(Modifier.fillMaxSize()) {
                 val center = Offset(size.width / 2f, size.height / 2f)
-                val baseRadius = size.width * 0.32f
-
-                when (state) {
-                    AssistantState.IDLE -> {
-                        // Ondas sutiles exteriores
-                        val pulseRadius = baseRadius * idlePulse
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(
-                                    NeonCyan.copy(alpha = 0.12f),
-                                    Color.Transparent
-                                ),
-                                center = center,
-                                radius = pulseRadius * 1.5f
-                            ),
-                            radius = pulseRadius * 1.5f,
-                            center = center
-                        )
-
-                        // Anillo decorativo fino
-                        drawCircle(
-                            color = ElectricPurple.copy(alpha = 0.35f),
-                            radius = pulseRadius * 1.15f,
-                            center = center,
-                            style = Stroke(width = 2.dp.toPx())
-                        )
-
-                        // Esfera central brillante
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(
-                                    NeonCyan.copy(alpha = 0.95f),
-                                    ElectricPurple.copy(alpha = 0.75f),
-                                    Color(0xFF0F172A)
-                                ),
-                                center = center,
-                                radius = pulseRadius
-                            ),
-                            radius = pulseRadius,
-                            center = center
-                        )
-
-                        // Núcleo de luz
-                        drawCircle(
-                            color = Color.White.copy(alpha = 0.7f),
-                            radius = pulseRadius * 0.28f,
-                            center = center
-                        )
-                    }
-
-                    AssistantState.LISTENING -> {
-                        // Reacción de radio al volumen de voz
-                        val reactiveRadius = baseRadius * (1.05f + amplitude * 0.45f)
-
-                        // Ondas de choque expansivas
-                        val ripple1 = reactiveRadius + (wavePhase * 45.dp.toPx())
-                        val rippleAlpha1 = (1f - wavePhase).coerceIn(0f, 1f) * 0.6f
-                        drawCircle(
-                            color = NeonCyan.copy(alpha = rippleAlpha1),
-                            radius = ripple1,
-                            center = center,
-                            style = Stroke(width = 3.dp.toPx())
-                        )
-
-                        val ripple2 = reactiveRadius + (((wavePhase + 0.5f) % 1f) * 45.dp.toPx())
-                        val rippleAlpha2 = (1f - ((wavePhase + 0.5f) % 1f)).coerceIn(0f, 1f) * 0.5f
-                        drawCircle(
-                            color = NeonPink.copy(alpha = rippleAlpha2),
-                            radius = ripple2,
-                            center = center,
-                            style = Stroke(width = 2.dp.toPx())
-                        )
-
-                        // Halo brillante
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(
-                                    NeonCyan.copy(alpha = 0.5f),
-                                    NeonPink.copy(alpha = 0.2f),
-                                    Color.Transparent
-                                ),
-                                center = center,
-                                radius = reactiveRadius * 1.6f
-                            ),
-                            radius = reactiveRadius * 1.6f,
-                            center = center
-                        )
-
-                        // Esfera central con alta energía
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(
-                                    Color.White,
-                                    NeonCyan,
-                                    NeonPink
-                                ),
-                                center = center,
-                                radius = reactiveRadius
-                            ),
-                            radius = reactiveRadius,
-                            center = center
-                        )
-                    }
-
-                    AssistantState.THINKING -> {
-                        // Remolino cósmico de procesamiento
-                        val thinkRadius = baseRadius * 0.95f
-
-                        // Resplandor pulsante
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(
-                                    ElectricPurple.copy(alpha = 0.4f),
-                                    NeonPink.copy(alpha = 0.2f),
-                                    Color.Transparent
-                                ),
-                                center = center,
-                                radius = thinkRadius * 1.7f
-                            ),
-                            radius = thinkRadius * 1.7f,
-                            center = center
-                        )
-
-                        // Núcleo central
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(
-                                    Color.White,
-                                    ElectricPurple,
-                                    Color(0xFF1E1035)
-                                ),
-                                center = center,
-                                radius = thinkRadius
-                            ),
-                            radius = thinkRadius,
-                            center = center
-                        )
-
-                        // Anillo orbital rotante 1
-                        rotate(rotationAngle, pivot = center) {
-                            drawCircle(
-                                brush = Brush.sweepGradient(
-                                    colors = listOf(
-                                        NeonCyan,
-                                        Color.Transparent,
-                                        NeonPink,
-                                        Color.Transparent
-                                    ),
-                                    center = center
-                                ),
-                                radius = thinkRadius * 1.25f,
-                                center = center,
-                                style = Stroke(width = 3.dp.toPx())
-                            )
-
-                            // Partícula satélite
-                            val particleOffset = Offset(
-                                center.x + (thinkRadius * 1.25f) * cos(0f),
-                                center.y + (thinkRadius * 1.25f) * sin(0f)
-                            )
-                            drawCircle(
-                                color = NeonCyan,
-                                radius = 4.dp.toPx(),
-                                center = particleOffset
-                            )
-                        }
-
-                        // Anillo orbital inverso 2
-                        rotate(-rotationAngle * 1.5f, pivot = center) {
-                            drawCircle(
-                                brush = Brush.sweepGradient(
-                                    colors = listOf(
-                                        ElectricPurple,
-                                        Color.Transparent,
-                                        NeonCyan,
-                                        Color.Transparent
-                                    ),
-                                    center = center
-                                ),
-                                radius = thinkRadius * 1.45f,
-                                center = center,
-                                style = Stroke(width = 2.dp.toPx())
-                            )
-                        }
-                    }
-
-                    AssistantState.SPEAKING -> {
-                        // Ondas vocales rítmicas
-                        val speakRadius = baseRadius * (0.95f + idlePulse * 0.12f)
-
-                        // 3 anillos de ondas sonoras ondulantes
-                        for (i in 1..3) {
-                            val ringPhase = ((wavePhase + (i * 0.33f)) % 1f)
-                            val ringRadius = speakRadius + ringPhase * 38.dp.toPx()
-                            val alpha = (1f - ringPhase) * 0.45f
-                            val ringColor = if (i % 2 == 0) NeonCyan else ElectricPurple
-
-                            drawCircle(
-                                color = ringColor.copy(alpha = alpha),
-                                radius = ringRadius,
-                                center = center,
-                                style = Stroke(width = 2.5.dp.toPx())
-                            )
-                        }
-
-                        // Esfera central
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(
-                                    Color.White,
-                                    NeonCyan,
-                                    ElectricPurple
-                                ),
-                                center = center,
-                                radius = speakRadius
-                            ),
-                            radius = speakRadius,
-                            center = center
-                        )
-
-                        // Ondas transversales pequeñas
-                        rotate(rotationAngle * 0.6f, pivot = center) {
-                            val numSegments = 12
-                            for (j in 0 until numSegments) {
-                                val angleRad = (j * (2 * PI / numSegments)).toFloat()
-                                val waveLen = (8.dp.toPx()) * (1f + sin(angleRad * 3 + rotationAngle * 0.05f))
-                                val p1 = Offset(
-                                    center.x + (speakRadius + 4.dp.toPx()) * cos(angleRad),
-                                    center.y + (speakRadius + 4.dp.toPx()) * sin(angleRad)
-                                )
-                                val p2 = Offset(
-                                    center.x + (speakRadius + 4.dp.toPx() + waveLen) * cos(angleRad),
-                                    center.y + (speakRadius + 4.dp.toPx() + waveLen) * sin(angleRad)
-                                )
-                                drawLine(
-                                    color = NeonCyanLight.copy(alpha = 0.8f),
-                                    start = p1,
-                                    end = p2,
-                                    strokeWidth = 2.dp.toPx()
-                                )
-                            }
-                        }
-                    }
+                val radius = size.minDimension * (0.305f + breath * 0.009f)
+                val contour = Path()
+                val points = 144
+                for (i in 0..points) {
+                    val angle = (i.toFloat() / points) * (2f * PI).toFloat()
+                    // Ondas superpuestas de baja frecuencia: una sola silueta orgánica.
+                    val slow = sin(angle * 3f + phase) * 0.026f
+                    val fluid = sin(angle * 5f - phase * 1.32f) * 0.019f
+                    val voice = sin(angle * 7f + phase * 2.1f) * (0.006f + energy * 0.057f)
+                    val r = radius * (1f + slow + fluid + voice)
+                    val x = center.x + cos(angle) * r
+                    val y = center.y + sin(angle) * r
+                    if (i == 0) contour.moveTo(x, y) else contour.lineTo(x, y)
                 }
+                contour.close()
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        listOf(accent.copy(alpha = 0.24f), ElectricPurple.copy(alpha = 0.13f), Color.Transparent),
+                        center = center, radius = radius * 1.65f
+                    ), center = center, radius = radius * 1.65f
+                )
+                drawPath(
+                    path = contour,
+                    brush = Brush.radialGradient(
+                        0.0f to Color(0xFFD9FAFF),
+                        0.19f to NeonCyan.copy(alpha = 0.96f),
+                        0.49f to accent.copy(alpha = 0.93f),
+                        0.79f to ElectricPurple.copy(alpha = 0.86f),
+                        1f to Color(0xFF17112F),
+                        center = Offset(center.x - radius * 0.22f, center.y - radius * 0.25f),
+                        radius = radius * 1.62f
+                    )
+                )
+                drawPath(contour, color = accent.copy(alpha = 0.55f), style = Stroke(width = 1.8.dp.toPx()))
+                // Corrientes internas que se desplazan sin crear anillos rígidos.
+                for (layer in 0..2) {
+                    val current = Path()
+                    for (i in 0..90) {
+                        val a = i / 90f * (2f * PI).toFloat()
+                        val rr = radius * (0.40f + layer * 0.17f + sin(a * 4f + phase + layer) * 0.045f)
+                        val x = center.x + cos(a) * rr
+                        val y = center.y + sin(a) * rr * 0.83f
+                        if (i == 0) current.moveTo(x, y) else current.lineTo(x, y)
+                    }
+                    current.close()
+                    drawPath(current, color = Color.White.copy(alpha = 0.09f + energy * 0.11f), style = Stroke(width = (1.3f + layer * 0.35f).dp.toPx()))
+                }
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        listOf(Color.White.copy(alpha = 0.38f + breath * 0.12f), NeonCyan.copy(alpha = 0.12f), Color.Transparent),
+                        center = Offset(center.x - radius * 0.19f, center.y - radius * 0.23f),
+                        radius = radius * 0.66f
+                    ), center = center, radius = radius * 0.70f
+                )
             }
         }
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        // Etiqueta de estado
-        val statusText = when (state) {
-            AssistantState.IDLE -> "Toca para hablar"
-            AssistantState.LISTENING -> "Escuchando..."
-            AssistantState.THINKING -> "Pensando..."
-            AssistantState.SPEAKING -> "Hablando..."
-        }
-
-        val statusColor = when (state) {
-            AssistantState.IDLE -> TextMuted
-            AssistantState.LISTENING -> NeonCyan
-            AssistantState.THINKING -> ElectricPurple
-            AssistantState.SPEAKING -> NeonCyanLight
-        }
-
+        Spacer(Modifier.height(12.dp))
         Text(
-            text = statusText,
-            color = statusColor,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.SemiBold
+            text = when (state) {
+                AssistantState.IDLE -> "Toca para hablar"
+                AssistantState.LISTENING -> "Escuchando..."
+                AssistantState.THINKING -> "Pensando..."
+                AssistantState.SPEAKING -> "Hablando..."
+            },
+            color = when (state) {
+                AssistantState.IDLE -> TextMuted
+                AssistantState.LISTENING -> NeonCyan
+                AssistantState.THINKING -> ElectricPurple
+                AssistantState.SPEAKING -> NeonCyanLight
+            },
+            fontSize = 14.sp, fontWeight = FontWeight.SemiBold
         )
     }
 }
