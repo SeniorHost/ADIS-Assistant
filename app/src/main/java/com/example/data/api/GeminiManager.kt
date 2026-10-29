@@ -142,14 +142,10 @@ class GeminiManager(
             lastError = lastRequestError
         }
 
-        val localResult = classifyLocally(trimmedQuery)
-        val finalResult = if (localResult.tipo == IntentType.PREGUNTA) {
-            localResult.copy(respuesta = "Ahora mismo no puedo consultar a Gemini. ¿Me lo repites en unos segundos?")
-        } else {
-            localResult
-        }
-        Result.success(finalResult)
+        Result.failure(IllegalStateException(lastError))
     }
+
+    @Volatile private var lastRequestError = "Error desconocido."
 
     private suspend fun callGeminiWithModel(
         modelName: String,
