@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <exclude domain="database" path="adis_assistant.db"/>
+    <exclude domain="database" path="adis_assistant.db-shm"/>
+    <exclude domain="database" path="adis_assistant.db-wal"/>
+</full-backup-content>

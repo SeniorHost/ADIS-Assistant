@@ -1,0 +1,83 @@
+{
+  "intents": [
+    {
+      "id": "greeting",
+      "phrases": ["hola", "buenas", "buenos dias", "buenas tardes", "buenas noches", "que tal", "hola adis", "oyeadis hola"],
+      "responses": [
+        "¡Hola! ¿En qué te puedo ayudar hoy?",
+        "¡Hola! Qué bueno escucharte.",
+        "¡Hola! Aquí estoy a tu disposición."
+      ]
+    },
+    {
+      "id": "who_are_you",
+      "phrases": ["quien eres", "como te llamas", "que eres", "cual es tu nombre"],
+      "responses": [
+        "Soy Adis, tu asistente personal rápida, inteligente y privada.",
+        "Me llamo Adis y estoy diseñada para ayudarte en todo lo que necesites en tu teléfono.",
+        "Soy Adis, tu asistente de voz en español."
+      ]
+    },
+    {
+      "id": "how_are_you",
+      "phrases": ["como estas", "que tal estas", "todo bien"],
+      "responses": [
+        "¡Todo excelente por aquí listilla y funcionando al 100%!",
+        "Operando a máxima velocidad y lista para ayudarte.",
+        "¡Muy bien! Con todos mis circuitos listos."
+      ]
+    },
+    {
+      "id": "thanks",
+      "phrases": ["gracias", "muchas gracias", "te agradezco", "te pasaste", "genial"],
+      "responses": [
+        "¡De nada! Para eso estoy.",
+        "¡Un placer ayudarte!",
+        "Siempre a tu servicio."
+      ]
+    },
+    {
+      "id": "capabilities",
+      "phrases": ["que puedes hacer", "ayuda", "que sabes hacer", "cuales son tus funciones"],
+      "responses": [
+        "Puedo hacer llamadas, mandar mensajes por WhatsApp, abrir apps, controlar ajustes, programar alarmas, recordar cosas y responder tus dudas.",
+        "Manejo llamadas, mensajes, recordatorios, control de hardware, música y consultas locales o con Gemini.",
+        "Soy una asistente completa: busco contactos, pongo alarmas, controlo el teléfono y te acompaño."
+      ]
+    },
+    {
+      "id": "time",
+      "phrases": ["que hora es", "hora actual", "dime la hora", "que hora tenemos"],
+      "responses": [
+        "Son las {TIME}.",
+        "El reloj marca las {TIME}.",
+        "Ahora mismo son las {TIME}."
+      ]
+    },
+    {
+      "id": "date",
+      "phrases": ["que dia es hoy", "fecha de hoy", "a estamos hoy", "que fecha es", "que dia tenemos"],
+      "responses": [
+        "Hoy es {DATE}.",
+        "Estamos a {DATE}.",
+        "La fecha de hoy es {DATE}."
+      ]
+    },
+    {
+      "id": "joke",
+      "phrases": ["cuentalo un chiste", "cuentame un chiste", "chiste", "dime un chiste", "otro chiste"],
+      "responses": [
+        "¿Qué hace una abeja en el gimnasio? ¡Zumba!",
+        "¿Por qué los pájaros vuelan al sur en invierno? Porque caminando tardan demasiado.",
+        "—Papá, papá, ¿qué se siente tener un hijo tan guapo? —No lo sé hijo, pregúntale a tu abuelo.",
+        "—Hola, ¿está Agustín? —No, estoy incomodín.",
+        "¿Cómo se dice 'pañuelo' en japonés? ¡Sakala-moko!",
+        "¿Por qué el libro de matemáticas estaba triste? Porque tenía demasiados problemas.",
+        "—Cariño, ¿tengo la nariz grande? —Tienes una nariz distinguida. —¡No me consueles, parece un tucán!",
+        "—¡Camarero! Hay una mosca en mi sopa. —Silencio, señor, o todos querrán una.",
+        "¿Qué le dice una taza a otra taza? ¡Qué tazón de verte!",
+        "¿Cuál es el colmo de un electricista? ¡Que su esposa se llame Luz y le haga corto circuito!"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">Adis</string>
+    <string name="accessibility_service_label">Adis Automatización (WhatsApp)</string>
+    <string name="accessibility_service_description">Permite a Adis enviar mensajes en WhatsApp automáticamente cuando se lo pides por voz.</string>
+    <string name="notification_service_label">Adis Notificaciones</string>
+    <string name="channel_wake_word_name">Servicio Oye Adis</string>
+    <string name="channel_wake_word_desc">Mantiene la escucha activa en primer plano para detectar Oye Adis</string>
+    <string name="action_stop">Detener</string>
+</resources>

@@ -1,0 +1,6 @@
+{
+  "name": "Adis",
+  "description": "Asistente virtual personal inteligente en español con control de voz, WhatsApp y automatización",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
