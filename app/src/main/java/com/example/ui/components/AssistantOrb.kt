@@ -95,23 +95,23 @@ fun AssistantOrb(
                 contour.close()
                 drawCircle(
                     brush = Brush.radialGradient(
-                        listOf(accent.copy(alpha = 0.24f), ElectricPurple.copy(alpha = 0.13f), Color.Transparent),
+                        listOf(accent.copy(alpha = 0.15f), ElectricPurple.copy(alpha = 0.08f), Color.Transparent),
                         center = center, radius = radius * 1.65f
                     ), center = center, radius = radius * 1.65f
                 )
                 drawPath(
                     path = contour,
                     brush = Brush.radialGradient(
-                        0.0f to Color(0xFFD9FAFF),
-                        0.19f to NeonCyan.copy(alpha = 0.96f),
-                        0.49f to accent.copy(alpha = 0.93f),
-                        0.79f to ElectricPurple.copy(alpha = 0.86f),
-                        1f to Color(0xFF17112F),
+                        0.0f to Color(0xFFD9FAFF).copy(alpha = 0.58f),
+                        0.19f to NeonCyan.copy(alpha = 0.58f),
+                        0.49f to accent.copy(alpha = 0.45f),
+                        0.79f to ElectricPurple.copy(alpha = 0.31f),
+                        1f to Color(0xFF17112F).copy(alpha = 0.12f),
                         center = Offset(center.x - radius * 0.22f, center.y - radius * 0.25f),
                         radius = radius * 1.62f
                     )
                 )
-                drawPath(contour, color = accent.copy(alpha = 0.55f), style = Stroke(width = 1.8.dp.toPx()))
+                drawPath(contour, color = accent.copy(alpha = 0.31f), style = Stroke(width = 1.8.dp.toPx()))
                 // Corrientes internas que se desplazan sin crear anillos rígidos.
                 for (layer in 0..2) {
                     val current = Path()
@@ -123,11 +123,11 @@ fun AssistantOrb(
                         if (i == 0) current.moveTo(x, y) else current.lineTo(x, y)
                     }
                     current.close()
-                    drawPath(current, color = Color.White.copy(alpha = 0.09f + energy * 0.11f), style = Stroke(width = (1.3f + layer * 0.35f).dp.toPx()))
+                    drawPath(current, color = Color.White.copy(alpha = 0.14f + energy * 0.13f), style = Stroke(width = (1.3f + layer * 0.35f).dp.toPx()))
                 }
                 drawCircle(
                     brush = Brush.radialGradient(
-                        listOf(Color.White.copy(alpha = 0.38f + breath * 0.12f), NeonCyan.copy(alpha = 0.12f), Color.Transparent),
+                        listOf(Color.White.copy(alpha = 0.23f + breath * 0.10f), NeonCyan.copy(alpha = 0.12f), Color.Transparent),
                         center = Offset(center.x - radius * 0.19f, center.y - radius * 0.23f),
                         radius = radius * 0.66f
                     ), center = center, radius = radius * 0.70f
