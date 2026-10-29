@@ -28,8 +28,8 @@ class GeminiManager(
 
     companion object {
         private const val TAG = "GeminiManager"
-        private const val MODEL_NAME = "gemini-2.5-flash"
-        private const val FALLBACK_MODEL_NAME = "gemini-2.5-flash-lite"
+        private const val MODEL_NAME = "gemini-3.5-flash-lite"
+        private const val FALLBACK_MODEL_NAME = "gemini-3.8-flash"
         private const val BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models"
 
         private val SYSTEM_INSTRUCTION = """
@@ -141,49 +141,11 @@ class GeminiManager(
                 return@withContext Result.success(result)
             }
             lastError = lastRequestError
+            // A credential/quota rejection applies to both models.
+            if (lastError.contains("HTTP 401") || lastError.contains("HTTP 403") || lastError.contains("HTTP 429")) break
         }
 
         Result.failure(IllegalStateException(lastError))
-    }
-
-    // Consultar los modelos disponibles para esta clave antes de generar contenido.
-    // Evita depender de nombres de modelos retirados o no habilitados.
-    private fun discoverAvailableModels(apiKey: String): List<String> {
-        return try {
-            val request = Request.Builder()
-                .url(BASE_URL + "?pageSize=100")
-                .header("x-goog-api-key", apiKey)
-                .get()
-                .build()
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    lastRequestError = "No se pudo consultar modelos de Gemini (HTTP ${response.code})."
-                    return emptyList()
-                }
-                val models = JSONObject(response.body?.string().orEmpty()).optJSONArray("models")
-                    ?: return emptyList()
-                val supported = mutableListOf<String>()
-                for (i in 0 until models.length()) {
-                    val model = models.optJSONObject(i) ?: continue
-                    val methods = model.optJSONArray("supportedGenerationMethods") ?: continue
-                    if ((0 until methods.length()).none { methods.optString(it) == "generateContent" }) continue
-                    val name = model.optString("name").removePrefix("models/")
-                    if (name.startsWith("gemini-") && !name.contains("embedding") && !name.contains("image") && !name.contains("tts")) supported.add(name)
-                }
-                supported.sortedWith(compareBy<String> {
-                    when {
-                        it == MODEL_NAME -> 0
-                        it == FALLBACK_MODEL_NAME -> 1
-                        it.contains("flash") && !it.contains("preview") -> 2
-                        it.contains("flash") -> 3
-                        else -> 4
-                    }
-                }).take(5)
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "No se pudo consultar la lista de modelos: ${e.message}")
-            emptyList()
-        }
     }
 
     @Volatile private var lastRequestError = "Error desconocido."
@@ -228,7 +190,7 @@ class GeminiManager(
                     // Primero priorizar una respuesta funcional sin herramientas.
                     put("generationConfig", JSONObject().apply {
                         put("temperature", 0.2)
-                        put("maxOutputTokens", 1800)
+                        put("maxOutputTokens", 900)
                         // Sin thinkingLevel: no todos los modelos lo admiten.
                     })
                 }
@@ -253,6 +215,7 @@ class GeminiManager(
                             if (textOutput.isNotBlank()) {
                                 return parseJsonResponse(textOutput)
                             }
+                            lastRequestError = "Respuesta vacía de Gemini; finalización: ${firstCandidate.optString("finishReason", "desconocida")}."
                         }
                     } else {
                         val code = response.code

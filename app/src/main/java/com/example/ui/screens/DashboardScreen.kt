@@ -1024,9 +1024,9 @@ private fun CerebroAdisCard() {
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                MetricItem(label = "Órdenes Locales", value = "100%")
-                MetricItem(label = "Latencia Local", value = "~18 ms")
-                MetricItem(label = "Latencia Gemini", value = "~580 ms")
+                MetricItem(label = "Comandos", value = "Locales")
+                MetricItem(label = "Activación", value = "Vosk")
+                MetricItem(label = "Preguntas", value = "Gemini")
             }
         }
     }

@@ -255,7 +255,7 @@ class AdisEngine private constructor(private val context: Context) {
         speak("Dime") {
             startListening()
             wakeWordTimeoutJob = engineScope.launch {
-                delay(6000L)
+                delay(10000L)
                 if (_assistantState.value == AssistantState.LISTENING) {
                     voiceManager.stopListening()
                     _assistantState.value = AssistantState.IDLE
@@ -447,7 +447,7 @@ class AdisEngine private constructor(private val context: Context) {
                 // Un error no debe abrir otra sesión de escucha ni repetir la pregunta.
                 wakeWordTimeoutJob?.cancel()
                 voiceManager.stopListening()
-                val fallbackText = "No pude consultar Gemini. Revisa tu conexión o la clave en Ajustes."
+                val fallbackText = "Gemini no respondió: ${error.message?.take(135) ?: "Error de conexión"}."
                 _statusBannerMessage.value = "Gemini: ${error.message ?: "Error de conexión"}"
                 chatDao.insert(ChatMessage(sender = "adis", text = fallbackText, isError = true))
                 speak(fallbackText) {
