@@ -22,14 +22,14 @@ class GeminiManager(
 ) {
     private val client = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(12, TimeUnit.SECONDS)
         .writeTimeout(20, TimeUnit.SECONDS)
         .build()
 
     companion object {
         private const val TAG = "GeminiManager"
-        private const val MODEL_NAME = "gemini-2.5-flash"
-        private const val FALLBACK_MODEL_NAME = "gemini-2.5-flash-lite"
+        private const val MODEL_NAME = "gemini-2.5-flash-lite"
+        private const val FALLBACK_MODEL_NAME = "gemini-2.5-flash"
         private const val BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models"
 
         private val SYSTEM_INSTRUCTION = """
@@ -133,7 +133,8 @@ class GeminiManager(
         }
 
         var lastError = "No se recibió una respuesta válida de Gemini."
-        val modelsToTry = discoverAvailableModels(apiKey).ifEmpty { listOf(MODEL_NAME, FALLBACK_MODEL_NAME) }
+        // Direct request avoids listing all models for every question.
+        val modelsToTry = listOf(MODEL_NAME, FALLBACK_MODEL_NAME)
         for (modelName in modelsToTry) {
             val result = callGeminiWithModel(modelName, apiKey, trimmedQuery, conversationHistory)
             if (result != null) {
@@ -193,13 +194,13 @@ class GeminiManager(
         query: String,
         history: List<ChatMessage>
     ): AdisIntentResult? {
-        val delays = listOf(600L, 1500L, 3000L)
-        for (attempt in 0..3) {
+        val delays = listOf(450L)
+        for (attempt in 0..1) {
             try {
                 val url = "$BASE_URL/$modelName:generateContent"
                 val requestBodyJson = JSONObject().apply {
                     val contentsArray = JSONArray()
-                    val recentHistory = history.filterNot { it.sender == "user" && it.text.trim() == query.trim() }.takeLast(6)
+                    val recentHistory = history.filterNot { it.sender == "user" && it.text.trim() == query.trim() }.takeLast(2)
                     for (msg in recentHistory) {
                         val role = if (msg.sender == "user") "user" else "model"
                         contentsArray.put(JSONObject().apply {
@@ -227,7 +228,7 @@ class GeminiManager(
                     // Primero priorizar una respuesta funcional sin herramientas.
                     put("generationConfig", JSONObject().apply {
                         put("temperature", 0.2)
-                        put("maxOutputTokens", 1200)
+                        put("maxOutputTokens", 700)
                         // Sin thinkingLevel: no todos los modelos lo admiten.
                     })
                 }
