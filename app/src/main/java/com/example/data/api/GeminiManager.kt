@@ -22,14 +22,14 @@ class GeminiManager(
 ) {
     private val client = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
         .writeTimeout(20, TimeUnit.SECONDS)
         .build()
 
     companion object {
         private const val TAG = "GeminiManager"
-        private const val MODEL_NAME = "gemini-2.5-flash-lite"
-        private const val FALLBACK_MODEL_NAME = "gemini-2.5-flash"
+        private const val MODEL_NAME = "gemini-2.5-flash"
+        private const val FALLBACK_MODEL_NAME = "gemini-2.5-flash-lite"
         private const val BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models"
 
         private val SYSTEM_INSTRUCTION = """
@@ -194,7 +194,7 @@ class GeminiManager(
         query: String,
         history: List<ChatMessage>
     ): AdisIntentResult? {
-        val delays = listOf(450L)
+        val delays = listOf(700L)
         for (attempt in 0..1) {
             try {
                 val url = "$BASE_URL/$modelName:generateContent"
@@ -228,7 +228,7 @@ class GeminiManager(
                     // Primero priorizar una respuesta funcional sin herramientas.
                     put("generationConfig", JSONObject().apply {
                         put("temperature", 0.2)
-                        put("maxOutputTokens", 700)
+                        put("maxOutputTokens", 1800)
                         // Sin thinkingLevel: no todos los modelos lo admiten.
                     })
                 }
@@ -278,7 +278,7 @@ class GeminiManager(
                     }
                 }
             } catch (e: Exception) {
-                lastRequestError = "No se pudo conectar a Gemini. Comprueba internet y vuelve a intentar."
+                lastRequestError = "Conexión con Gemini: ${e.javaClass.simpleName}: ${e.message ?: "sin detalle"}"
                 Log.w(TAG, "Excepción llamando a Gemini con $modelName (intento $attempt): ${e.message}")
                 if (attempt < delays.size) {
                     delay(delays[attempt])

@@ -1,0 +1,35 @@
+{
+  "proyecto": "ADIS",
+  "tipo": "especificacion_visual_de_logo",
+  "fuente": "imagen proporcionada por usuario",
+  "exactitud": "aproximacion visual vectorial; no reconstruccion pixel por pixel",
+  "composicion": {
+    "fondo": "#02040B",
+    "simbolo": "letra A mayuscula tridimensional angular, de base ancha, hueco triangular central y barra diagonal",
+    "orbita": "anillo eliptico oblicuo que pasa por delante de la A en el centro y por detras en el extremo derecho",
+    "proporcion": "cuadrada",
+    "centrado": true
+  },
+  "paleta": {
+    "cian": "#04E7FF",
+    "azul": "#0864DE",
+    "azul_oscuro": "#081A67",
+    "violeta": "#6330F7",
+    "magenta": "#FF43E8"
+  },
+  "geometria_vectorial": {
+    "viewport": [
+      108,
+      108
+    ],
+    "letra_a": "M19,91 L47,20 L58,20 L89,91 L72,91 L53,42 L36,91 Z",
+    "hueco": "M44,68 L53,45 L62,68 Z",
+    "orbita_posterior": "M63,48 C93,35 102,44 95,59",
+    "orbita_frontal": "M15,73 C26,94 69,88 93,60"
+  },
+  "iluminacion": {
+    "estilo": "neon brillante, biseles luminosos, centro azul y bordes cian; anillo degradado azul a magenta",
+    "resplandor": "suave"
+  },
+  "uso": "icono de inicio de Android y marca de ADIS"
+}
