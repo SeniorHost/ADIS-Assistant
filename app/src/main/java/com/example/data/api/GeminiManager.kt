@@ -155,7 +155,7 @@ class GeminiManager(
                 .get()
                 .build()
             client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return emptyList()
+                if (!response.isSuccessful) {\n                    lastRequestError = "No se pudo consultar modelos de Gemini (HTTP ${response.code})."\n                    return emptyList()\n                }
                 val models = JSONObject(response.body?.string().orEmpty()).optJSONArray("models")
                     ?: return emptyList()
                 val supported = mutableListOf<String>()
@@ -196,7 +196,7 @@ class GeminiManager(
                 val url = "$BASE_URL/$modelName:generateContent"
                 val requestBodyJson = JSONObject().apply {
                     val contentsArray = JSONArray()
-                    val recentHistory = history.takeLast(6)
+                    val recentHistory = history.filterNot { it.sender == "user" && it.text.trim() == query.trim() }.takeLast(6)
                     for (msg in recentHistory) {
                         val role = if (msg.sender == "user") "user" else "model"
                         contentsArray.put(JSONObject().apply {
@@ -220,13 +220,11 @@ class GeminiManager(
                         })
                     })
 
-                    put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
+                    // Búsqueda opcional: algunos modelos/claves rechazan google_search.\n                    // Primero priorizar una respuesta funcional sin herramientas.
                     put("generationConfig", JSONObject().apply {
                         put("temperature", 0.2)
                         put("maxOutputTokens", 300)
-                        put("thinkingConfig", JSONObject().apply {
-                            put("thinkingLevel", "low")
-                        })
+                        // Sin thinkingLevel: no todos los modelos lo admiten.
                     })
                 }
 
