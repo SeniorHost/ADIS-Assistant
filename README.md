@@ -1,22 +1,65 @@
 <div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://ai.google.dev/static/site-assets/images/share-ais-513315318.png" />
+
+# ◈ ADIS
+
+### Tu asistente de voz para Android
+
+**Activación por voz · Comandos locales · Automatización inteligente**
+
+![Android](https://img.shields.io/badge/Android-Nativo-3DDC84?style=for-the-badge&logo=android&logoColor=white)
+![Kotlin](https://img.shields.io/badge/Kotlin-2.2-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white)
+![Estado](https://img.shields.io/badge/Estado-En%20desarrollo-263238?style=for-the-badge)
+
+---
+
+### ✦ SAPPHIRE DESIGN ✦
+*Diseño y desarrollo del proyecto ADIS*
+
 </div>
 
-# Run and deploy your AI Studio app
+## ¿Qué es ADIS?
 
-This contains everything you need to run your app locally.
+**ADIS** es un asistente virtual nativo para Android que busca ejecutar acciones mediante la voz, con la frase de activación **«Oye ADIS»**. El proyecto combina reconocimiento de voz local, procesamiento de órdenes y funciones opcionales de IA.
 
-View your app in AI Studio: https://ai.studio/apps/d6cea191-3326-4155-aaa9-63534ca76ed5
+## Funcionalidades en desarrollo
 
-## Run Locally
+- **Activación por voz:** escucha de «Oye ADIS» y reconocimiento local mediante Vosk.
+- **Calibración de voz:** registro de variantes de transcripción para mejorar la detección.
+- **Comandos locales:** interpretación de órdenes habituales sin consultar Gemini.
+- **WhatsApp:** integración mediante automatización de interfaz y permisos explícitos de Android; puede variar según la versión de WhatsApp.
+- **Gemini:** consultas de IA cuando corresponda y exista una configuración válida.
 
-**Prerequisites:**  [Android Studio](https://developer.android.com/studio)
+> **Estado:** proyecto experimental. La compilación y las funciones deben verificarse en un dispositivo real. La automatización de WhatsApp no es una API oficial de WhatsApp y puede requerir ajustes.
 
+## Compilar APK desde GitHub Actions
 
-1. Open Android Studio
-2. Select **Open** and choose the directory containing this project
-3. Allow Android Studio to fix any incompatibilities as it imports the project.
-4. Create a file named `.env` in the project directory and set `GEMINI_API_KEY` in that file to your Gemini API key (see `.env.example` for an example)
-5. Remove this line from the app's `build.gradle.kts` file: `signingConfig = signingConfigs.getByName("debugConfig")`
-6. Run the app on an emulator or physical device
-7. If you have already published your app in AI Studio, please [request upload key reset](https://support.google.com/googleplay/android-developer/answer/9842756#zippy=%2Crequest-an-upload-key-reset) in Google Play Console.
+1. Abre la pestaña **Actions** de este repositorio.
+2. Selecciona **Build ADIS APK**.
+3. Pulsa **Run workflow** y elige la rama `main`.
+4. Espera a que finalice la compilación.
+5. En la ejecución, descarga el artefacto **ADIS-Debug-APK**.
+
+El archivo descargado contiene un **APK de depuración**, no una versión de publicación para Google Play.
+
+### Requisitos técnicos
+
+- Android SDK 36 y Java 17 para el entorno de compilación configurado.
+- Proyecto Gradle/Kotlin.
+- Permisos de micrófono y otros permisos Android según la función.
+- Una clave válida de Gemini solo para las funciones que usan ese servicio.
+
+**Seguridad:** no publiques claves API, contraseñas ni archivos `.env` con secretos. Los APK firmados con claves de depuración diferentes pueden no instalarse como actualización directa.
+
+## Documentación
+
+Consulta `CALIBRACION_ADIS.md` y los demás documentos del repositorio para conocer las pruebas y limitaciones de la calibración.
+
+---
+
+<div align="center">
+
+**ADIS · Android Voice Assistant**
+
+**Made by SAPPHIRE DESIGN** 💎
+
+</div>
