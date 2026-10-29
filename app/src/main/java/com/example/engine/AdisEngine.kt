@@ -183,14 +183,14 @@ class AdisEngine private constructor(private val context: Context) {
         voiceManager.onSpeechRecognized = { recognizedText ->
             wakeWordTimeoutJob?.cancel()
             Log.d("AdisEngine", "Texto reconocido: $recognizedText")
-            processUserQuery(recognizedText)
+            if (_assistantState.value == AssistantState.LISTENING || _assistantState.value == AssistantState.THINKING) {\n                processUserQuery(recognizedText)\n            }
         }
 
         voiceManager.onSpeechError = { errorMsg ->
             wakeWordTimeoutJob?.cancel()
             Log.w("AdisEngine", "Error de voz: $errorMsg")
             _assistantState.value = AssistantState.IDLE
-            _statusBannerMessage.value = errorMsg
+            _statusBannerMessage.value = errorMsg\n            WakeWordForegroundService.resumeListening()
         }
 
         voiceManager.onSpeechEnd = {
@@ -330,7 +330,7 @@ class AdisEngine private constructor(private val context: Context) {
                     val spoken = sb.toString().trim()
                     chatDao.insert(ChatMessage(sender = "adis", text = spoken))
                     speak(spoken) {
-                        if (pendingMoreContactsQueue.isNotEmpty()) startListening()
+                        WakeWordForegroundService.resumeListening()
                     }
                 }
                 return
@@ -381,7 +381,7 @@ class AdisEngine private constructor(private val context: Context) {
                         if (text.isNullOrBlank()) {
                             val prompt = "¿Qué mensaje respondo?"
                             chatDao.insert(ChatMessage(sender = "adis", text = prompt))
-                            speak(prompt) { startListening() }
+                            speak(prompt)
                         } else {
                             executeQuickReply(contact, text)
                         }
@@ -404,7 +404,7 @@ class AdisEngine private constructor(private val context: Context) {
                         else -> "¿A quién deseas llamar?"
                     }
                     chatDao.insert(ChatMessage(sender = "adis", text = prompt))
-                    speak(prompt) { startListening() }
+                    speak(prompt)
                     _assistantState.value = AssistantState.IDLE
                     return@launch
                 }
@@ -804,7 +804,7 @@ class AdisEngine private constructor(private val context: Context) {
                             _pendingConfirmation.value = PendingMessageConfirmation(selectedContact, message)
                             val confirmPrompt = "¿Envío a $selectedContact: \"$message\"?"
                             chatDao.insert(ChatMessage(sender = "adis", text = confirmPrompt))
-                            speak(confirmPrompt) { startListening() }
+                            speak(confirmPrompt)
                         } else {
                             executeSendMessage(selectedContact, message)
                         }
@@ -841,7 +841,7 @@ class AdisEngine private constructor(private val context: Context) {
                 chatDao.insert(ChatMessage(sender = "user", text = trimmed))
                 chatDao.insert(ChatMessage(sender = "adis", text = notUnderstood))
             }
-            speak(notUnderstood) { startListening() }
+            speak(notUnderstood)
         }
     }
 
@@ -871,7 +871,7 @@ class AdisEngine private constructor(private val context: Context) {
         engineScope.launch {
             when (intent.tipo) {
                 IntentType.SOLO_ACTIVACION -> {
-                    speak(intent.respuesta) { startListening() }
+                    speak(intent.respuesta)
                 }
                 IntentType.PREGUNTA -> {
                     chatDao.insert(ChatMessage(sender = "adis", text = intent.respuesta))
