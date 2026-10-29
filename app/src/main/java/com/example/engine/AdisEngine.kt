@@ -183,14 +183,17 @@ class AdisEngine private constructor(private val context: Context) {
         voiceManager.onSpeechRecognized = { recognizedText ->
             wakeWordTimeoutJob?.cancel()
             Log.d("AdisEngine", "Texto reconocido: $recognizedText")
-            if (_assistantState.value == AssistantState.LISTENING || _assistantState.value == AssistantState.THINKING) {\n                processUserQuery(recognizedText)\n            }
+            if (_assistantState.value == AssistantState.LISTENING || _assistantState.value == AssistantState.THINKING) {
+                processUserQuery(recognizedText)
+            }
         }
 
         voiceManager.onSpeechError = { errorMsg ->
             wakeWordTimeoutJob?.cancel()
             Log.w("AdisEngine", "Error de voz: $errorMsg")
             _assistantState.value = AssistantState.IDLE
-            _statusBannerMessage.value = errorMsg\n            WakeWordForegroundService.resumeListening()
+            _statusBannerMessage.value = errorMsg
+            WakeWordForegroundService.resumeListening()
         }
 
         voiceManager.onSpeechEnd = {

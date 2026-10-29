@@ -155,7 +155,10 @@ class GeminiManager(
                 .get()
                 .build()
             client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {\n                    lastRequestError = "No se pudo consultar modelos de Gemini (HTTP ${response.code})."\n                    return emptyList()\n                }
+                if (!response.isSuccessful) {
+                    lastRequestError = "No se pudo consultar modelos de Gemini (HTTP ${response.code})."
+                    return emptyList()
+                }
                 val models = JSONObject(response.body?.string().orEmpty()).optJSONArray("models")
                     ?: return emptyList()
                 val supported = mutableListOf<String>()
@@ -220,7 +223,8 @@ class GeminiManager(
                         })
                     })
 
-                    // Búsqueda opcional: algunos modelos/claves rechazan google_search.\n                    // Primero priorizar una respuesta funcional sin herramientas.
+                    // Búsqueda opcional: algunos modelos/claves rechazan google_search.
+                    // Primero priorizar una respuesta funcional sin herramientas.
                     put("generationConfig", JSONObject().apply {
                         put("temperature", 0.2)
                         put("maxOutputTokens", 300)
@@ -261,6 +265,7 @@ class GeminiManager(
                             else -> "Error de Gemini HTTP $code."
                         }
                         Log.w(TAG, "Gemini error HTTP $code modelo $modelName: ${responseError.take(400)}")
+                        if (code == 400 || code == 404) lastRequestError += " ${responseError.take(220)}"
                         if (code in listOf(503, 429, 500, 504)) {
                             if (attempt < delays.size) {
                                 delay(delays[attempt])
