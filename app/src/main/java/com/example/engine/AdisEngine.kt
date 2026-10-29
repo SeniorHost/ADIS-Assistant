@@ -85,6 +85,8 @@ class AdisEngine private constructor(private val context: Context) {
     val audioLevel: StateFlow<Float> = WakeWordForegroundService.audioLevel
 
     private var wakeWordTimeoutJob: Job? = null
+    private val localRouter = LocalIntentRouter(application)
+    private var awaitingWakeCommand = false
 
     init {
         loadSettings()
@@ -182,6 +184,7 @@ class AdisEngine private constructor(private val context: Context) {
     private fun setupVoiceCallbacks() {
         voiceManager.onSpeechRecognized = { recognizedText ->
             wakeWordTimeoutJob?.cancel()
+            awaitingWakeCommand = false
             Log.d("AdisEngine", "Texto reconocido: $recognizedText")
             if (_assistantState.value == AssistantState.LISTENING || _assistantState.value == AssistantState.THINKING) {
                 processUserQuery(recognizedText)
@@ -190,6 +193,7 @@ class AdisEngine private constructor(private val context: Context) {
 
         voiceManager.onSpeechError = { errorMsg ->
             wakeWordTimeoutJob?.cancel()
+            awaitingWakeCommand = false
             Log.w("AdisEngine", "Error de voz: $errorMsg")
             _assistantState.value = AssistantState.IDLE
             _statusBannerMessage.value = errorMsg
@@ -197,10 +201,8 @@ class AdisEngine private constructor(private val context: Context) {
         }
 
         voiceManager.onSpeechEnd = {
-            wakeWordTimeoutJob?.cancel()
-            if (_assistantState.value == AssistantState.LISTENING) {
-                _assistantState.value = AssistantState.THINKING
-            }
+            // Android aún procesa la última frase: no cancelar el plazo ni cambiar
+            // el estado hasta recibir onResults() o onError().
         }
 
         engineScope.launch {
@@ -218,6 +220,8 @@ class AdisEngine private constructor(private val context: Context) {
 
     fun toggleListening() {
         if (_assistantState.value == AssistantState.LISTENING) {
+            awaitingWakeCommand = false
+            wakeWordTimeoutJob?.cancel()
             voiceManager.stopListening()
             _assistantState.value = AssistantState.IDLE
         } else if (_assistantState.value == AssistantState.SPEAKING) {
@@ -244,6 +248,7 @@ class AdisEngine private constructor(private val context: Context) {
             if (justActivation || command.isNullOrBlank()) {
                 handleWakeWordOnly()
             } else {
+                awaitingWakeCommand = false
                 processUserQuery(command)
             }
         }
@@ -251,12 +256,14 @@ class AdisEngine private constructor(private val context: Context) {
 
     private fun handleWakeWordOnly() {
         wakeWordTimeoutJob?.cancel()
+        awaitingWakeCommand = true
         _assistantState.value = AssistantState.SPEAKING
         speak("Dime") {
             startListening()
             wakeWordTimeoutJob = engineScope.launch {
                 delay(10000L)
-                if (_assistantState.value == AssistantState.LISTENING) {
+                if (awaitingWakeCommand && _assistantState.value == AssistantState.LISTENING) {
+                    awaitingWakeCommand = false
                     voiceManager.stopListening()
                     _assistantState.value = AssistantState.IDLE
                     WakeWordForegroundService.resumeListening()
@@ -354,6 +361,17 @@ class AdisEngine private constructor(private val context: Context) {
             _assistantState.value = AssistantState.THINKING
             _statusBannerMessage.value = "Adis está procesando..."
 
+            // Ayuda local disponible sin API ni conexión a internet.
+            val help = WakeWordMatcher.normalize(trimmed)
+                .replace(Regex("^(oye|hola)\\s+adis\\s*"), "").trim()
+            if (help in setOf("que puedes hacer", "que sabes hacer", "cuales son tus funciones", "ayuda", "comandos")) {
+                val summary = "Puedo hacer llamadas, usar WhatsApp, abrir aplicaciones, guardar recordatorios y leer notificaciones. Para preguntas de internet, uso Gemini."
+                chatDao.insert(ChatMessage(sender = "adis", text = summary))
+                speak(summary)
+                _statusBannerMessage.value = null
+                return@launch
+            }
+
             // 1° Check MessageIntentParser first
             val msgIntent = MessageIntentParser.parse(trimmed)
             if (msgIntent != null) {
@@ -423,7 +441,6 @@ class AdisEngine private constructor(private val context: Context) {
             }
 
             // 3° Check LocalIntentRouter
-            val localRouter = LocalIntentRouter(application)
             val localResult = localRouter.route(trimmed)
 
             if (localResult != null && localResult.confidence >= 0.8f) {

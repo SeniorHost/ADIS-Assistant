@@ -247,7 +247,6 @@ private fun SectionHeader(title: String) {
 @Composable
 private fun HeroBannerSection(viewModel: AdisViewModel) {
     val context = LocalContext.current
-    val settings by viewModel.settings.collectAsStateWithLifecycle()
     val permissions by viewModel.permissions.collectAsStateWithLifecycle()
     val micLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) viewModel.toggleWakeWordService(context)
@@ -794,33 +793,6 @@ private fun LogsHeaderSection(viewModel: AdisViewModel) {
                     .clickable { viewModel.clearActionLogs() }
                     .padding(4.dp)
             )
-        }
-    }
-}
-
-@Composable
-private fun LogsListSection(viewModel: AdisViewModel) {
-    val recentLogs by viewModel.recentActionLogs.collectAsStateWithLifecycle()
-
-    if (recentLogs.isEmpty()) {
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = DarkSurface),
-            shape = RoundedCornerShape(12.dp),
-            border = androidx.compose.foundation.BorderStroke(1.dp, DarkSurfaceBorder)
-        ) {
-            Text(
-                text = "Aún no se han realizado acciones. Di \"Oye Adis\" o presiona \"Probar Adis\".",
-                color = TextMuted,
-                fontSize = 13.sp,
-                modifier = Modifier.padding(16.dp)
-            )
-        }
-    } else {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            recentLogs.forEach { log ->
-                ActionLogItem(log = log)
-            }
         }
     }
 }

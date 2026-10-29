@@ -142,7 +142,7 @@ class GeminiManager(
             }
             lastError = lastRequestError
             // A credential/quota rejection applies to both models.
-            if (lastError.contains("HTTP 401") || lastError.contains("HTTP 403") || lastError.contains("HTTP 429")) break
+            if (lastError.contains("HTTP 400") || lastError.contains("HTTP 401") || lastError.contains("HTTP 403") || lastError.contains("HTTP 429")) break
         }
 
         Result.failure(IllegalStateException(lastError))
@@ -229,8 +229,11 @@ class GeminiManager(
                             else -> "Error de Gemini HTTP $code."
                         }
                         Log.w(TAG, "Gemini error HTTP $code modelo $modelName: ${responseError.take(400)}")
-                        if (code == 400 || code == 404) lastRequestError += " ${responseError.take(220)}"
-                        if (code in listOf(503, 429, 500, 504)) {
+                        if (code == 400 || code == 404) {
+                            val description = try { JSONObject(responseError).optJSONObject("error")?.optString("message") } catch (_: Exception) { null }
+                            if (!description.isNullOrBlank()) lastRequestError += " ${description.take(145)}"
+                        }
+                        if (code in listOf(503, 500, 504)) {
                             if (attempt < delays.size) {
                                 delay(delays[attempt])
                                 continue

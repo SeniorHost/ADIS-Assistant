@@ -214,7 +214,6 @@ class AdisViewModel(application: Application) : AndroidViewModel(application) {
         )
 
         refreshCrashLog()
-        checkVoskModelStatus()
     }
 
     fun refreshCrashLog() {
