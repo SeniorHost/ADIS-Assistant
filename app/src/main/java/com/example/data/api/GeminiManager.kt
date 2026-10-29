@@ -125,19 +125,21 @@ class GeminiManager(
             Log.w(TAG, "Clave GEMINI_API_KEY no configurada. Usando clasificador local.")
             val localResult = classifyLocally(trimmedQuery)
             val finalResult = if (localResult.tipo == IntentType.PREGUNTA) {
-                localResult.copy(respuesta = "Ahora mismo no puedo consultar a Gemini. ¿Me lo repites en unos segundos?")
+                localResult.copy(respuesta = "Configura tu clave de Gemini en Ajustes para buscar información en internet.")
             } else {
                 localResult
             }
             return@withContext Result.success(finalResult)
         }
 
+        var lastError = "No se recibió una respuesta válida de Gemini."
         val modelsToTry = listOf(MODEL_NAME, FALLBACK_MODEL_NAME)
         for (modelName in modelsToTry) {
             val result = callGeminiWithModel(modelName, apiKey, trimmedQuery, conversationHistory)
             if (result != null) {
                 return@withContext Result.success(result)
             }
+            lastError = lastRequestError
         }
 
         val localResult = classifyLocally(trimmedQuery)
@@ -211,14 +213,23 @@ class GeminiManager(
                             val firstCandidate = candidates.getJSONObject(0)
                             val content = firstCandidate.optJSONObject("content")
                             val parts = content?.optJSONArray("parts")
-                            val textOutput = parts?.optJSONObject(0)?.optString("text") ?: ""
+                            val textOutput = (0 until (parts?.length() ?: 0)).mapNotNull { idx -> parts?.optJSONObject(idx)?.optString("text") }.filter { it.isNotBlank() }.joinToString("\n")
                             if (textOutput.isNotBlank()) {
                                 return parseJsonResponse(textOutput)
                             }
                         }
                     } else {
                         val code = response.code
-                        Log.w(TAG, "Gemini error HTTP $code con modelo $modelName (intento $attempt)")
+                        val responseError = response.body?.string().orEmpty()
+                        lastRequestError = when (code) {
+                            400 -> "Solicitud de búsqueda no admitida por el modelo. HTTP 400."
+                            401, 403 -> "Clave de Gemini inválida o sin permisos. HTTP $code."
+                            404 -> "Modelo de Gemini no disponible. HTTP 404."
+                            429 -> "Se agotó la cuota de Gemini. HTTP 429."
+                            503, 500, 504 -> "Gemini está temporalmente ocupado. HTTP $code."
+                            else -> "Error de Gemini HTTP $code."
+                        }
+                        Log.w(TAG, "Gemini error HTTP $code modelo $modelName: ${responseError.take(400)}")
                         if (code in listOf(503, 429, 500, 504)) {
                             if (attempt < delays.size) {
                                 delay(delays[attempt])
@@ -230,6 +241,7 @@ class GeminiManager(
                     }
                 }
             } catch (e: Exception) {
+                lastRequestError = "No se pudo conectar a Gemini. Comprueba internet y vuelve a intentar."
                 Log.w(TAG, "Excepción llamando a Gemini con $modelName (intento $attempt): ${e.message}")
                 if (attempt < delays.size) {
                     delay(delays[attempt])
