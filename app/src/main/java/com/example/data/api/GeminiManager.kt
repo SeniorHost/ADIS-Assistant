@@ -227,7 +227,7 @@ class GeminiManager(
                     // Primero priorizar una respuesta funcional sin herramientas.
                     put("generationConfig", JSONObject().apply {
                         put("temperature", 0.2)
-                        put("maxOutputTokens", 300)
+                        put("maxOutputTokens", 1200)
                         // Sin thinkingLevel: no todos los modelos lo admiten.
                     })
                 }
@@ -302,7 +302,7 @@ class GeminiManager(
             }
             cleaned = cleaned.trim()
 
-            val json = JSONObject(cleaned)
+            val json = JSONObject(cleaned.substring(cleaned.indexOf("{").coerceAtLeast(0), (cleaned.lastIndexOf("}") + 1).coerceAtLeast(cleaned.length.takeIf { cleaned.lastIndexOf("}") < 0 } ?: 0)))
             val tipoStr = json.optString("tipo", "pregunta").lowercase()
             val accionStr = json.optString("accion", "ninguna").lowercase()
             val contacto = if (json.isNull("contacto")) null else json.optString("contacto").takeIf { it.isNotBlank() }

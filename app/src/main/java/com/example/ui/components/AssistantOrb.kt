@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -79,58 +80,45 @@ fun AssistantOrb(
             Canvas(Modifier.fillMaxSize()) {
                 val center = Offset(size.width / 2f, size.height / 2f)
                 val radius = size.minDimension * (0.305f + breath * 0.009f)
-                val contour = Path()
-                val points = 144
-                for (i in 0..points) {
-                    val angle = (i.toFloat() / points) * (2f * PI).toFloat()
-                    // Ondas superpuestas de baja frecuencia: una sola silueta orgánica.
-                    val slow = sin(angle * 3f + phase) * 0.026f
-                    val fluid = sin(angle * 5f - phase * 1.32f) * 0.019f
-                    val voice = sin(angle * 7f + phase * 2.1f) * (0.006f + energy * 0.057f)
-                    val r = radius * (1f + slow + fluid + voice)
-                    val x = center.x + cos(angle) * r
-                    val y = center.y + sin(angle) * r
-                    if (i == 0) contour.moveTo(x, y) else contour.lineTo(x, y)
-                }
-                contour.close()
+                // Siri-inspired luminous flowing ribbons, never a solid filled blob.
                 drawCircle(
                     brush = Brush.radialGradient(
-                        listOf(accent.copy(alpha = 0.15f), ElectricPurple.copy(alpha = 0.08f), Color.Transparent),
-                        center = center, radius = radius * 1.65f
-                    ), center = center, radius = radius * 1.65f
+                        listOf(accent.copy(alpha = 0.13f), Color(0xFF143CFF).copy(alpha = 0.06f), Color.Transparent),
+                        center = center, radius = radius * 1.8f
+                    ), center = center, radius = radius * 1.8f
                 )
-                drawPath(
-                    path = contour,
-                    brush = Brush.radialGradient(
-                        0.0f to Color(0xFFD9FAFF).copy(alpha = 0.58f),
-                        0.19f to NeonCyan.copy(alpha = 0.58f),
-                        0.49f to accent.copy(alpha = 0.45f),
-                        0.79f to ElectricPurple.copy(alpha = 0.31f),
-                        1f to Color(0xFF17112F).copy(alpha = 0.12f),
-                        center = Offset(center.x - radius * 0.22f, center.y - radius * 0.25f),
-                        radius = radius * 1.62f
-                    )
-                )
-                drawPath(contour, color = accent.copy(alpha = 0.31f), style = Stroke(width = 1.8.dp.toPx()))
-                // Corrientes internas que se desplazan sin crear anillos rígidos.
-                for (layer in 0..2) {
-                    val current = Path()
-                    for (i in 0..90) {
-                        val a = i / 90f * (2f * PI).toFloat()
-                        val rr = radius * (0.40f + layer * 0.17f + sin(a * 4f + phase + layer) * 0.045f)
-                        val x = center.x + cos(a) * rr
-                        val y = center.y + sin(a) * rr * 0.83f
-                        if (i == 0) current.moveTo(x, y) else current.lineTo(x, y)
+                for (layer in 0..5) {
+                    val ribbon = Path()
+                    val shift = layer * 0.47f
+                    val width = radius * (0.63f + layer * 0.065f)
+                    for (i in 0..180) {
+                        val a = i / 180f * (2f * PI).toFloat()
+                        val warp = sin(a * 3f + phase + shift) * (0.09f + energy * 0.08f)
+                        val r = width * (1f + warp)
+                        val x = center.x + cos(a + phase * 0.11f + shift) * r
+                        val y = center.y + sin(a + phase * 0.11f + shift) * r * (0.76f + sin(phase + shift) * 0.15f)
+                        if (i == 0) ribbon.moveTo(x, y) else ribbon.lineTo(x, y)
                     }
-                    current.close()
-                    drawPath(current, color = Color.White.copy(alpha = 0.14f + energy * 0.13f), style = Stroke(width = (1.3f + layer * 0.35f).dp.toPx()))
+                    ribbon.close()
+                    val hue = when (layer % 3) {
+                        0 -> Color(0xFF00DFFF)
+                        1 -> Color(0xFFB43CFF)
+                        else -> Color(0xFFFF65E6)
+                    }
+                    drawPath(ribbon, brush = Brush.linearGradient(
+                        listOf(hue.copy(alpha = 0.04f), hue.copy(alpha = 0.80f),
+                            Color(0xFF83F7FF).copy(alpha = 0.65f), hue.copy(alpha = 0.04f)),
+                        start = Offset(center.x - radius, center.y - radius),
+                        end = Offset(center.x + radius, center.y + radius)
+                    ), style = Stroke(width = (2.5f + energy * 4f).dp.toPx()))
                 }
                 drawCircle(
                     brush = Brush.radialGradient(
-                        listOf(Color.White.copy(alpha = 0.23f + breath * 0.10f), NeonCyan.copy(alpha = 0.12f), Color.Transparent),
-                        center = Offset(center.x - radius * 0.19f, center.y - radius * 0.23f),
-                        radius = radius * 0.66f
-                    ), center = center, radius = radius * 0.70f
+                        listOf(Color.White.copy(alpha = 0.26f + breath * 0.08f),
+                            Color(0xFF25E7FF).copy(alpha = 0.11f), Color.Transparent),
+                        center = Offset(center.x - radius * 0.15f, center.y - radius * 0.20f),
+                        radius = radius * 0.8f
+                    ), center = center, radius = radius * 0.8f
                 )
             }
         }

@@ -66,7 +66,7 @@
             </intent-filter>
         </activity>
 
-        <!-- Foreground Service for "Oye Adis" wake word continuous listening -->
+        <service android:name=".service.AdisFloatingOrbService" android:exported="false" />\n\n        <!-- Foreground Service for "Oye Adis" wake word continuous listening -->
         <service
             android:name=".service.WakeWordForegroundService"
             android:foregroundServiceType="microphone"
