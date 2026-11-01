@@ -214,6 +214,10 @@ class AdisEngine private constructor(private val context: Context) {
         }
     }
 
+    fun hasActiveAudioSession(): Boolean =
+        voiceManager.isListening.value || voiceManager.isSpeaking.value ||
+            _assistantState.value != AssistantState.IDLE
+
     fun isSpeakingOrRecent(): Boolean {
         return _assistantState.value == AssistantState.SPEAKING || _assistantState.value == AssistantState.THINKING
     }
@@ -245,6 +249,7 @@ class AdisEngine private constructor(private val context: Context) {
 
     fun handleWakeWordDetected(command: String?, justActivation: Boolean) {
         engineScope.launch {
+            if (hasActiveAudioSession()) return@launch
             if (justActivation || command.isNullOrBlank()) {
                 handleWakeWordOnly()
             } else {

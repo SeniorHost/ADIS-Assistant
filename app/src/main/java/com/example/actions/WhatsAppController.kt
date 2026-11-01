@@ -137,7 +137,7 @@ class WhatsAppController(private val context: Context) {
             return results
         }
 
-        val uniqueContacts = rawContacts.distinctBy { it.contactId }
+        val uniqueContacts = rawContacts.distinctBy { it.contactId to it.number.replace(Regex("[^0-9]"), "") }
 
         val level1 = uniqueContacts.filter { normalize(it.displayName) == normQuery }
         val level2 = uniqueContacts.filter {
@@ -217,6 +217,8 @@ class WhatsAppController(private val context: Context) {
     }
 
     fun sendMessage(contactName: String, messageText: String): WhatsAppActionResult {
+        AdisAccessibilityService.cancelPendingAutoSend()
+        if (contactName.isBlank() || messageText.isBlank()) return WhatsAppActionResult.Error("Falta el contacto o el mensaje.")
         if (!isWhatsAppInstalled()) return WhatsAppActionResult.WhatsAppNotInstalled("WhatsApp no está instalado.")
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) return WhatsAppActionResult.MissingPermission(Manifest.permission.READ_CONTACTS)
 
@@ -229,7 +231,7 @@ class WhatsAppController(private val context: Context) {
         try {
             val encodedMsg = URLEncoder.encode(messageText, "UTF-8")
             val url = "https://api.whatsapp.com/send?phone=$cleanNumber&text=$encodedMsg"
-            AdisAccessibilityService.triggerPendingAutoSend()
+            AdisAccessibilityService.triggerPendingAutoSend(contact.name, messageText)
             val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
                 setPackage(WHATSAPP_PACKAGE)
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -238,6 +240,7 @@ class WhatsAppController(private val context: Context) {
             context.startActivity(intent)
             return WhatsAppActionResult.Success("Enviando mensaje a ${contact.name}")
         } catch (e: Exception) {
+            AdisAccessibilityService.cancelPendingAutoSend()
             return WhatsAppActionResult.Error("Error al abrir WhatsApp: ${e.message}")
         }
     }

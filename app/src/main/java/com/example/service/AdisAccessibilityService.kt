@@ -26,6 +26,8 @@ class AdisAccessibilityService : AccessibilityService() {
 
         @Volatile private var instance: AdisAccessibilityService? = null
 
+        private data class PendingSend(val contact: String, val text: String)
+        @Volatile private var expectedSend: PendingSend? = null
         @Volatile private var pendingAutoSend = false
         @Volatile private var autoSendTimestamp = 0L
 
@@ -65,7 +67,13 @@ class AdisAccessibilityService : AccessibilityService() {
             audioPlayingActive = false
         }
 
-        fun triggerPendingAutoSend() {
+        fun cancelPendingAutoSend() {
+            pendingAutoSend = false
+            expectedSend = null
+        }
+
+        fun triggerPendingAutoSend(contact: String, text: String) {
+            expectedSend = PendingSend(contact, text)
             pendingAutoSend = true
             autoSendTimestamp = System.currentTimeMillis()
             instance?.ensurePolling()
@@ -140,6 +148,7 @@ class AdisAccessibilityService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        cancelPendingAutoSend()
         instance = null
         _isServiceConnected.value = false
         mainHandler.removeCallbacksAndMessages(null)
@@ -157,7 +166,7 @@ class AdisAccessibilityService : AccessibilityService() {
     // ---------- Lógica principal ----------
     private fun processWindow() {
         val now = System.currentTimeMillis()
-        if (pendingAutoSend && now - autoSendTimestamp > 8000L) pendingAutoSend = false
+        if (pendingAutoSend && now - autoSendTimestamp > 8000L) cancelPendingAutoSend()
         if (pendingAudioPlay && !audioPlayingActive && now - audioPlayTimestamp > 10000L) {
             failAudioPlay("No pude reproducirlo")
             return
@@ -166,7 +175,7 @@ class AdisAccessibilityService : AccessibilityService() {
 
         val root = rootInActiveWindow ?: return
         val pkg = root.packageName?.toString() ?: ""
-        if (!pkg.contains("whatsapp")) {
+        if (pkg !in setOf("com.whatsapp", "com.whatsapp.w4b")) {
             if (pendingCallType != PendingCallType.NONE && callStage == CallStage.WAIT_CHAT && now - callTimestamp > 12000L) {
                 failCall("Timeout: no se pudo iniciar la llamada")
             }
@@ -444,7 +453,12 @@ class AdisAccessibilityService : AccessibilityService() {
 
     // ---------- Envío automático de mensajes (sin cambios de comportamiento) ----------
     private fun findAndClickSendButton(node: AccessibilityNodeInfo): Boolean {
-        val sendById = node.findAccessibilityNodeInfosByViewId("com.whatsapp:id/send")
+        val expected = expectedSend ?: return false
+        val pkg = node.packageName?.toString() ?: return false
+        val title = node.findAccessibilityNodeInfosByViewId("$pkg:id/conversation_contact_name").singleOrNull()?.text?.toString()
+        val draft = node.findAccessibilityNodeInfosByViewId("$pkg:id/entry").singleOrNull()?.text?.toString()
+        if (!com.example.util.WhatsAppSendGuard.canSend(expected.contact, expected.text, title, draft)) return false
+        val sendById = node.findAccessibilityNodeInfosByViewId("$pkg:id/send")
         for (btn in sendById) {
             if (performClickOnNode(btn)) {
                 onAutoSendSuccess()
@@ -481,7 +495,7 @@ class AdisAccessibilityService : AccessibilityService() {
     }
 
     private fun onAutoSendSuccess() {
-        pendingAutoSend = false
+        cancelPendingAutoSend()
         mainHandler.post { onMessageAutoSent?.invoke() }
     }
 }

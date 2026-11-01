@@ -1,12 +1,13 @@
-name: Build ADIS APK
+name: Validate ADIS beta APK
 on:
   workflow_dispatch:
   push:
-    branches: [main, review/offline-first-adis-20261029]
+    branches: [dev/adis-stability-voice-recovery-20261031]
 permissions:
   contents: read
 jobs:
   build:
+    if: github.ref == 'refs/heads/dev/adis-stability-voice-recovery-20261031'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -47,11 +48,26 @@ jobs:
             -validity 10000 \
             -dname "CN=Android Debug,O=Android,C=US" \
             -noprompt
-      - name: Compilar ADIS
-        run: gradle assembleDebug --stacktrace --no-daemon
+      - name: Validar y compilar ADIS beta
+        run: gradle testDebugUnitTest lintDebug assembleDebug --stacktrace --no-daemon
+      - name: Calcular identidad de la APK
+        run: |
+          sha256sum app/build/outputs/apk/debug/*.apk > app/build/outputs/apk/debug/SHA256SUMS.txt
+          stat -c '%s %n' app/build/outputs/apk/debug/*.apk > app/build/outputs/apk/debug/SIZES.txt
+      - name: Guardar resultados de validacion
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ADIS-Beta-Validation
+          path: |
+            app/build/reports/tests/
+            app/build/test-results/
+            app/build/reports/lint-results-debug.*
+          if-no-files-found: warn
       - name: Guardar APK
         uses: actions/upload-artifact@v4
         with:
-          name: ADIS-Debug-APK
-          path: app/build/outputs/apk/debug/*.apk
+          name: ADIS-Beta-APK
+          path: app/build/outputs/apk/debug/
           if-no-files-found: error
+          retention-days: 30

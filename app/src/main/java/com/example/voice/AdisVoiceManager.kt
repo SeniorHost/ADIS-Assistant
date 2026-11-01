@@ -50,6 +50,21 @@ class AdisVoiceManager(
     var onSpeechEnd: (() -> Unit)? = null
 
     private var pendingSpeechCompletionCallback: (() -> Unit)? = null
+    private var activeUtteranceId: String? = null
+    private var recognitionActive = false
+    private var recognitionGeneration = 0L
+    private val speechTimeoutRunnable = Runnable { finishSpeech(activeUtteranceId) }
+
+    private fun finishSpeech(id: String?) {
+        if (id == null || id != activeUtteranceId) return
+        activeUtteranceId = null
+        mainHandler.removeCallbacks(speechTimeoutRunnable)
+        try { textToSpeech?.stop() } catch (_: Exception) { }
+        _isSpeaking.value = false
+        val callback = pendingSpeechCompletionCallback
+        pendingSpeechCompletionCallback = null
+        if (callback != null) callback() else WakeWordForegroundService.resumeListening()
+    }
 
     // Cancelar la escucha manual si no hay voz en 8 segundos
     private val silenceTimeoutRunnable = Runnable {
@@ -78,6 +93,7 @@ class AdisVoiceManager(
                 textToSpeech?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {
                         mainHandler.post {
+                            if (utteranceId != activeUtteranceId) return@post
                             _isSpeaking.value = true
                             WakeWordForegroundService.pauseListening("Adis hablando")
                         }
@@ -85,31 +101,13 @@ class AdisVoiceManager(
 
                     override fun onDone(utteranceId: String?) {
                         mainHandler.post {
-                            _isSpeaking.value = false
-                            val callback = pendingSpeechCompletionCallback
-                            pendingSpeechCompletionCallback = null
-
-                            if (callback != null) {
-                                // NO llamar a resumeListening() cuando speak tenga callback de seguimiento
-                                callback.invoke()
-                            } else {
-                                // Solo reanudar si no hay acción posterior
-                                WakeWordForegroundService.resumeListening()
-                            }
+                            finishSpeech(utteranceId)
                         }
                     }
 
                     override fun onError(utteranceId: String?) {
                         mainHandler.post {
-                            _isSpeaking.value = false
-                            val callback = pendingSpeechCompletionCallback
-                            pendingSpeechCompletionCallback = null
-
-                            if (callback != null) {
-                                callback.invoke()
-                            } else {
-                                WakeWordForegroundService.resumeListening()
-                            }
+                            finishSpeech(utteranceId)
                         }
                     }
                 })
@@ -140,22 +138,20 @@ class AdisVoiceManager(
             _isSpeaking.value = true
 
             val utteranceId = UUID.randomUUID().toString()
+            activeUtteranceId = utteranceId
+            mainHandler.removeCallbacks(speechTimeoutRunnable)
+            mainHandler.postDelayed(speechTimeoutRunnable, (text.length * 120L).coerceIn(10000L, 120000L))
             val params = Bundle().apply {
                 putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, utteranceId)
             }
 
             if (isTtsReady && textToSpeech != null) {
-                textToSpeech?.speak(text, TextToSpeech.QUEUE_FLUSH, params, utteranceId)
+                try {
+                    val result = textToSpeech?.speak(text, TextToSpeech.QUEUE_FLUSH, params, utteranceId)
+                    if (result == TextToSpeech.ERROR) finishSpeech(utteranceId)
+                } catch (_: Exception) { finishSpeech(utteranceId) }
             } else {
-                textToSpeech?.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
-                _isSpeaking.value = false
-                val cb = pendingSpeechCompletionCallback
-                pendingSpeechCompletionCallback = null
-                if (cb != null) {
-                    cb.invoke()
-                } else {
-                    WakeWordForegroundService.resumeListening()
-                }
+                finishSpeech(utteranceId)
             }
         }
     }
@@ -165,6 +161,8 @@ class AdisVoiceManager(
      * Usado internamente por startListening().
      */
     fun stopSpeakingSilently() {
+        activeUtteranceId = null
+        mainHandler.removeCallbacks(speechTimeoutRunnable)
         pendingSpeechCompletionCallback = null
         try {
             textToSpeech?.stop()
@@ -178,6 +176,8 @@ class AdisVoiceManager(
      * Detiene el habla cuando el usuario toca manualmente el orbe.
      */
     fun stopSpeaking() {
+        activeUtteranceId = null
+        mainHandler.removeCallbacks(speechTimeoutRunnable)
         val callback = pendingSpeechCompletionCallback
         pendingSpeechCompletionCallback = null
 
@@ -187,8 +187,7 @@ class AdisVoiceManager(
             Log.w(TAG, "Error deteniendo TTS: ${e.message}")
         }
         _isSpeaking.value = false
-        WakeWordForegroundService.resumeListening()
-        callback?.invoke()
+        if (callback != null) callback() else WakeWordForegroundService.resumeListening()
     }
 
     /**
@@ -196,6 +195,7 @@ class AdisVoiceManager(
      */
     fun startListening() {
         mainHandler.post {
+            if (recognitionActive) return@post
             // Detener habla silenciosamente sin disparar callbacks
             stopSpeakingSilently()
 
@@ -212,7 +212,19 @@ class AdisVoiceManager(
 
             try {
                 speechRecognizer = SpeechRecognizer.createSpeechRecognizer(context).apply {
-                    setRecognitionListener(this@AdisVoiceManager)
+                    val generation = ++recognitionGeneration
+                    fun current() = generation == recognitionGeneration
+                    setRecognitionListener(object : RecognitionListener {
+                        override fun onReadyForSpeech(p: Bundle?) { if (current()) this@AdisVoiceManager.onReadyForSpeech(p) }
+                        override fun onBeginningOfSpeech() { if (current()) this@AdisVoiceManager.onBeginningOfSpeech() }
+                        override fun onRmsChanged(v: Float) { if (current()) this@AdisVoiceManager.onRmsChanged(v) }
+                        override fun onBufferReceived(b: ByteArray?) { if (current()) this@AdisVoiceManager.onBufferReceived(b) }
+                        override fun onEndOfSpeech() { if (current()) this@AdisVoiceManager.onEndOfSpeech() }
+                        override fun onError(e: Int) { if (current()) this@AdisVoiceManager.onError(e) }
+                        override fun onResults(b: Bundle?) { if (current()) this@AdisVoiceManager.onResults(b) }
+                        override fun onPartialResults(b: Bundle?) { if (current()) this@AdisVoiceManager.onPartialResults(b) }
+                        override fun onEvent(t: Int, b: Bundle?) { if (current()) this@AdisVoiceManager.onEvent(t, b) }
+                    })
                 }
 
                 val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
@@ -224,6 +236,7 @@ class AdisVoiceManager(
                     putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
                 }
 
+                recognitionActive = true
                 speechRecognizer?.startListening(intent)
                 _isListening.value = true
                 _partialTranscript.value = ""
@@ -235,6 +248,8 @@ class AdisVoiceManager(
                 mainHandler.postDelayed(silenceTimeoutRunnable, MANUAL_LISTENING_TIMEOUT_MS)
             } catch (e: Exception) {
                 Log.e(TAG, "Error iniciando speechRecognizer: ${e.message}", e)
+                recognitionActive = false
+                destroyRecognizer()
                 _isListening.value = false
                 WakeWordForegroundService.resumeListening()
                 onSpeechError?.invoke("No se pudo iniciar el micrófono: ${e.message}")
@@ -262,6 +277,8 @@ class AdisVoiceManager(
     }
 
     private fun destroyRecognizer() {
+        recognitionGeneration++
+        recognitionActive = false
         try {
             speechRecognizer?.setRecognitionListener(null)
             speechRecognizer?.destroy()
@@ -280,22 +297,19 @@ class AdisVoiceManager(
     override fun onBeginningOfSpeech() {
         _isListening.value = true
         // Se detectó voz: reiniciar o cancelar timeout de silencio
-        mainHandler.removeCallbacks(silenceTimeoutRunnable)
     }
 
     override fun onRmsChanged(rmsdB: Float) {
         val normalized = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
         _audioAmplitude.value = normalized
-        if (normalized > 0.15f) {
-            mainHandler.removeCallbacks(silenceTimeoutRunnable)
-        }
+
     }
 
     override fun onBufferReceived(buffer: ByteArray?) {}
 
     override fun onEndOfSpeech() {
-        mainHandler.removeCallbacks(silenceTimeoutRunnable)
-        _isListening.value = false
+        // Mantener sesión y plazo hasta onResults/onError.
+        _isListening.value = true
         _audioAmplitude.value = 0f
         onSpeechEnd?.invoke()
     }
@@ -342,7 +356,6 @@ class AdisVoiceManager(
         val partial = matches?.firstOrNull()?.trim() ?: ""
         if (partial.isNotEmpty()) {
             _partialTranscript.value = partial
-            mainHandler.removeCallbacks(silenceTimeoutRunnable)
         }
     }
 
