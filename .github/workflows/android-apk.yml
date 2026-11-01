@@ -13,11 +13,11 @@ jobs:
     steps:
       - name: Descargar proyecto
         uses: actions/checkout@v4
-      - name: Configurar Java 17
+      - name: Configurar Java 21
         uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
       - name: Configurar Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
@@ -49,7 +49,7 @@ jobs:
             -dname "CN=Android Debug,O=Android,C=US" \
             -noprompt
       - name: Validar y compilar ADIS beta
-        run: gradle testDebugUnitTest lintDebug assembleDebug --stacktrace --no-daemon
+        run: gradle testDebugUnitTest lintDebug assembleDebug --continue --stacktrace --no-daemon
       - name: Calcular identidad de la APK
         run: |
           sha256sum app/build/outputs/apk/debug/*.apk > app/build/outputs/apk/debug/SHA256SUMS.txt
