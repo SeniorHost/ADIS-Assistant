@@ -109,4 +109,23 @@ class OfflineInputRecoveryTest {
         voice.destroy()
     }
 
+    @Test fun realEndpointingSourceIsNotCutByTheLegacyEightSecondTimer() {
+        var deliver: ((String) -> Unit)? = null
+        val source = object : OfflineCommandInput {
+            override val ownsEndpointing = true
+            override fun start(onText: (String) -> Unit, onError: (String) -> Unit, onReady: () -> Unit): Boolean {
+                deliver = onText; onReady(); return true
+            }
+            override fun stop() { }
+        }
+        val voice = AdisVoiceManager(app, source); var text = ""; var errors = 0
+        voice.onSpeechRecognized = { text = it }; voice.onSpeechError = { errors++ }
+        voice.startListening(); shadowOf(Looper.getMainLooper()).idle()
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(20))
+        assertTrue(voice.isListening.value); assertEquals(0, errors)
+        deliver!!("llama a Ana María de la Cruz"); shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("llama a Ana María de la Cruz", text); assertFalse(voice.isListening.value)
+        voice.destroy()
+    }
+
 }

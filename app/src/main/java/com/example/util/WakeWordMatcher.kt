@@ -39,73 +39,28 @@ object WakeWordMatcher {
 
     private fun isSecondWordMatch(word: String, sensitivity: Sensitivity): Boolean {
         val w = word.lowercase()
-        return getSecondWordRegex(sensitivity).matches(w) || ADIOS_REGEX.matches(w) || ADYS_REGEX.matches(w) || ADY_REGEX.matches(w)
+        return if (sensitivity == Sensitivity.STRICT) w == "adis" else getSecondWordRegex(Sensitivity.NORMAL).matches(w) || (sensitivity == Sensitivity.BROAD && getSecondWordRegex(Sensitivity.BROAD).matches(w)) || ADIOS_REGEX.matches(w) || ADYS_REGEX.matches(w) || ADY_REGEX.matches(w)
     }
 
     fun match(rawText: String, sensitivity: Sensitivity = Sensitivity.NORMAL): WakeWordMatchResult {
         val trimmed = rawText.trim()
         if (trimmed.isEmpty()) return WakeWordMatchResult(matched = false)
 
-        val norm = normalize(trimmed)
-        val compact = norm.replace(" ", "")
-
-        // 4. Frase pegada
-        if (GLUED_REGEX.matches(compact) || GLUED_ADIOS_REGEX.matches(compact)) {
-            return WakeWordMatchResult(matched = true, matchedPhrase = trimmed, isJustActivation = true)
+        val tokens = Regex("[\\p{L}\\p{N}]+").findAll(trimmed).toList()
+        if (tokens.isEmpty()) return WakeWordMatchResult(false)
+        val normalized = tokens.map { normalize(it.value) }
+        fun result(end: Int): WakeWordMatchResult {
+            val remainder = trimmed.substring(tokens[end].range.last + 1).trimStart(' ', ',', ':', ';', '!', '.', '—', '-')
+            return WakeWordMatchResult(true, trimmed.substring(tokens.first().range.first, tokens[end].range.last + 1), remainder.ifBlank { null }, remainder.isBlank())
         }
-
-        val rawWords = trimmed.split("\\s+".toRegex()).filter { it.isNotBlank() }
-        val normalizedWords = rawWords.map { normalize(it) }
-
-        if (rawWords.isEmpty()) return WakeWordMatchResult(matched = false)
-
-        val searchLimit = kotlin.math.min(2, rawWords.size)
-        for (i in 0 until searchLimit) {
-            val first = normalizedWords[i]
-            if (first in FIRST_WORDS) {
-                // Caso A: Primera palabra + "a" + "dis"/"dios" etc
-                if (i + 2 < rawWords.size && normalizedWords[i + 1] == "a") {
-                    val third = normalizedWords[i + 2]
-                    if (isSecondWordMatch(third, sensitivity) || third == "dios") {
-                        val matchedPhrase = "${rawWords[i]} ${rawWords[i + 1]} ${rawWords[i + 2]}"
-                        val remainingWords = rawWords.drop(i + 3).joinToString(" ").trim()
-                        val cleanedCommand = cleanCommand(remainingWords)
-                        return WakeWordMatchResult(matched = true, matchedPhrase = matchedPhrase, remainingCommand = cleanedCommand, isJustActivation = cleanedCommand.isNullOrBlank())
-                    }
-                }
-
-                // Caso B: Primera palabra + segunda palabra (regex)
-                if (i + 1 < rawWords.size) {
-                    val second = normalizedWords[i + 1]
-                    if (isSecondWordMatch(second, sensitivity)) {
-                        val matchedPhrase = "${rawWords[i]} ${rawWords[i + 1]}"
-                        val remainingWords = rawWords.drop(i + 2).joinToString(" ").trim()
-                        val cleanedCommand = cleanCommand(remainingWords)
-                        return WakeWordMatchResult(matched = true, matchedPhrase = matchedPhrase, remainingCommand = cleanedCommand, isJustActivation = cleanedCommand.isNullOrBlank())
-                    }
-                }
-            }
+        // Consume only the matched prefix, never compact the complete command into the wake phrase.
+        val glued = normalized.first()
+        for (starter in FIRST_WORDS.sortedByDescending { it.length }) {
+            if (glued.startsWith(starter) && isSecondWordMatch(glued.removePrefix(starter), sensitivity)) return result(0)
         }
-
-        return WakeWordMatchResult(matched = false)
-    }
-
-    private fun cleanCommand(text: String): String? {
-        var clean = text.trim()
-        var changed = true
-        while (changed) {
-            changed = false
-            if (clean.startsWith("por favor ", ignoreCase = true)) {
-                clean = clean.substring(10).trim()
-                changed = true
-            } else if (clean.startsWith("y ", ignoreCase = true)) {
-                clean = clean.substring(2).trim()
-                changed = true
-            } else if (clean.startsWith("que ", ignoreCase = true)) {
-                clean = clean.substring(4).trim()
-                changed = true
-            }
-        }
-        return if (clean.isBlank()) null else clean
+        if (normalized[0] !in FIRST_WORDS) return WakeWordMatchResult(false)
+        if (tokens.size >= 3 && normalized[1] == "a" && isSecondWordMatch("a" + normalized[2], sensitivity)) return result(2)
+        if (tokens.size >= 2 && isSecondWordMatch(normalized[1], sensitivity)) return result(1)
+        return WakeWordMatchResult(false)
     }
 }

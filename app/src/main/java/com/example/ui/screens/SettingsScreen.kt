@@ -209,50 +209,8 @@ fun SettingsScreen(
             }
         }
 
-        // Selector de Sensibilidad
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = DarkSurface),
-            shape = RoundedCornerShape(16.dp),
-            border = androidx.compose.foundation.BorderStroke(1.dp, DarkSurfaceBorder)
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Text(
-                    text = "Sensibilidad de 'Oye Adis'",
-                    color = TextPrimary,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 15.sp
-                )
-                
-                Spacer(modifier = Modifier.height(8.dp))
-                
-                val sensitivities = listOf("STRICT", "NORMAL", "BROAD")
-                val prefs = androidx.compose.ui.platform.LocalContext.current.getSharedPreferences("adis_voice_prefs", android.content.Context.MODE_PRIVATE)
-                var current by remember { mutableStateOf(prefs.getString("sensitivity", "NORMAL") ?: "NORMAL") }
+        VoiceTuningCards()
 
-                sensitivities.forEach { s ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                current = s
-                                prefs.edit().putString("sensitivity", s).apply()
-                            }
-                            .padding(vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        RadioButton(
-                            selected = (s == current),
-                            onClick = null,
-                            colors = androidx.compose.material3.RadioButtonDefaults.colors(selectedColor = NeonCyan)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(s.lowercase().replaceFirstChar { it.uppercase() }, color = TextPrimary)
-                    }
-                }
-            }
-        }
-        
         // Calibración explícita: el usuario etiqueta transcripciones, no se graba audio.
         Card(
             modifier = Modifier.fillMaxWidth().testTag("wake_calibration_card"),
@@ -260,7 +218,7 @@ fun SettingsScreen(
             shape = RoundedCornerShape(16.dp)
         ) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Calibrar 'Oye ADIS'", color = TextPrimary, fontWeight = FontWeight.Bold)
+                Text("Etiquetado avanzado de variantes", color = TextPrimary, fontWeight = FontWeight.Bold)
                 Text("Muestras confirmadas: $calibrationCount / 20. Di la frase con distintas velocidades y distancias. El micrófono debe estar escuchando.", color = TextSecondary, fontSize = 12.sp)
                 Text("Última transcripción: ${latestHeard?.text ?: "Sin resultados recientes"}", color = NeonCyan, fontSize = 13.sp)
                 Text(calibrationMessage, color = TextSecondary, fontSize = 12.sp)

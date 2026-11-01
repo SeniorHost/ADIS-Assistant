@@ -235,7 +235,8 @@ class AdisVoiceManager(
             _audioAmplitude.value = 0f
             var readyReceived = false
             mainHandler.removeCallbacks(sessionBudgetTimeout)
-            mainHandler.postDelayed(sessionBudgetTimeout, 30000L)
+            val timing = com.example.voice.session.VoiceSettingsStore(context).read()
+            mainHandler.postDelayed(sessionBudgetTimeout, if (offlineInput.ownsEndpointing) timing.initialSilenceMs + timing.maxSpeechMs + 17000L else 30000L)
             offlineInput.start(onText = { text ->
                 mainHandler.post {
                     if (generation != recognitionGeneration || !recognitionActive) return@post
@@ -252,7 +253,7 @@ class AdisVoiceManager(
                     if (generation != recognitionGeneration || !recognitionActive || readyReceived) return@post
                     readyReceived = true
                     mainHandler.removeCallbacks(silenceTimeoutRunnable)
-                    mainHandler.postDelayed(silenceTimeoutRunnable, MANUAL_LISTENING_TIMEOUT_MS)
+                    if (!offlineInput.ownsEndpointing) mainHandler.postDelayed(silenceTimeoutRunnable, MANUAL_LISTENING_TIMEOUT_MS)
                 }
             })
         }

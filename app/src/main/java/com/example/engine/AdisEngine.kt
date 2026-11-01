@@ -254,6 +254,25 @@ class AdisEngine private constructor(private val context: Application) {
         handleWakeWordOnly()
     }
 
+    fun onContinuousWakeConfirmed() {
+        interactionEpoch++
+        visualError.value = false
+        _assistantState.value = AssistantState.LISTENING
+        _statusBannerMessage.value = "Escuchando frase continua offline"
+        com.example.ui.overlay.OrbOverlayManager.onWakeDetected(application)
+    }
+
+    fun handleContinuousWakeCompleted(command: String?, isolated: Boolean) {
+        if (isolated || command.isNullOrBlank()) handleWakeWordOnly() else processUserQuery(command)
+    }
+
+    fun onContinuousCaptureError(message: String) {
+        visualError.value = true
+        _statusBannerMessage.value = message
+        _assistantState.value = AssistantState.IDLE
+        WakeWordForegroundService.resumeListening()
+    }
+
     fun handleWakeWordDetected(command: String?, justActivation: Boolean) {
         com.example.ui.overlay.OrbOverlayManager.onWakeDetected(application)
         engineScope.launch {
@@ -274,15 +293,7 @@ class AdisEngine private constructor(private val context: Application) {
         _assistantState.value = AssistantState.SPEAKING
         speak("Dime") {
             startListening()
-            wakeWordTimeoutJob = engineScope.launch {
-                delay(10000L)
-                if (awaitingWakeCommand && _assistantState.value == AssistantState.LISTENING) {
-                    awaitingWakeCommand = false
-                    voiceManager.stopListening()
-                    _assistantState.value = AssistantState.IDLE
-                    WakeWordForegroundService.resumeListening()
-                }
-            }
+
         }
     }
 
@@ -464,7 +475,6 @@ class AdisEngine private constructor(private val context: Application) {
                     }
                     chatDao.insert(ChatMessage(sender = "adis", text = prompt))
                     speak(prompt)
-                    _assistantState.value = AssistantState.IDLE
                     return@launch
                 }
                 when (callIntent.actionType) {
@@ -473,7 +483,6 @@ class AdisEngine private constructor(private val context: Application) {
                     ActionType.VIDEOLLAMAR -> executeWhatsAppVideoCall(contact)
                     else -> executeNormalPhoneCall(contact)
                 }
-                _assistantState.value = AssistantState.IDLE
                 _statusBannerMessage.value = null
                 return@launch
             }
@@ -492,7 +501,6 @@ class AdisEngine private constructor(private val context: Application) {
                 }
                 chatDao.insert(ChatMessage(sender = "adis", text = localResult.respuesta))
                 speak(localResult.respuesta)
-                _assistantState.value = AssistantState.IDLE
                 _statusBannerMessage.value = null
                 return@launch
             }

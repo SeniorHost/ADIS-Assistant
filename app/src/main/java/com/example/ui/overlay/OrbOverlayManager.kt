@@ -16,7 +16,8 @@ import android.view.WindowManager
 import androidx.core.content.ContextCompat
 import com.example.data.model.AssistantState
 import com.example.engine.AdisEngine
-import com.example.ui.components.EnergyOrbView
+import com.example.ui.components.OrbPanelView
+import com.example.ui.components.OrbPresentation
 import com.example.ui.components.OrbMotion
 import com.example.ui.components.OrbVisualState
 import kotlinx.coroutines.CoroutineScope
@@ -32,19 +33,22 @@ class OrbOverlayManager private constructor(private val context: Application) {
     private val handler = Handler(Looper.getMainLooper())
     private val engine = AdisEngine.getInstance(context)
     private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-    private var view: EnergyOrbView? = null
+    private var view: OrbPanelView? = null
     private var attachFailure = ""
     private var wakeRequested = false
     private var amplitude = 0f
     private val controller = OverlayController(object : OverlayWindow {
         override fun show(): Boolean {
             if (view != null) return true
-            val candidate = EnergyOrbView(context).apply {
+            val available = context.resources.displayMetrics.widthPixels / context.resources.displayMetrics.density
+            val orbSize = OrbPresentation.sizeDp(available, true)
+            val candidate = OrbPanelView(context, orbSize).apply {
                 contentDescription = "ADIS: toca para escuchar una orden offline"
-                setOnClickListener { engine.toggleListening() }
+                setOrbClickListener { engine.toggleListening() }
             }
-            val size = (96 * context.resources.displayMetrics.density).toInt()
-            val params = WindowManager.LayoutParams(size, size, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            val width = ((orbSize + 30) * context.resources.displayMetrics.density).toInt()
+            val height = ((orbSize + 40) * context.resources.displayMetrics.density).toInt()
+            val params = WindowManager.LayoutParams(width, height, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
                 PixelFormat.TRANSLUCENT).apply {
                 gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
@@ -58,7 +62,7 @@ class OrbOverlayManager private constructor(private val context: Application) {
             }
         }
         override fun update(state: OrbVisualState, amplitude: Float) {
-            view?.let { it.state = state; it.amplitude = amplitude; it.invalidate() }
+            view?.update(state, amplitude)
         }
         override fun hide() {
             view?.let { try { windowManager.removeViewImmediate(it) } catch (_: Exception) { } }
@@ -76,8 +80,12 @@ class OrbOverlayManager private constructor(private val context: Application) {
             addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_USER_PRESENT)
         }, ContextCompat.RECEIVER_NOT_EXPORTED)
         scope.launch {
-            combine(engine.assistantState, engine.voiceManager.audioAmplitude, engine.audioLevel, engine.visualError, appVisible) { _, speech, mic, _, _ -> maxOf(speech, mic) }
-                .collect { amplitude = it; reconcile() }
+            combine(engine.assistantState, engine.visualError, appVisible) { state, error, visible -> Triple(state, error, visible) }
+                .collect { reconcile() }
+        }
+        scope.launch {
+            combine(engine.voiceManager.audioAmplitude, engine.audioLevel) { speech, mic -> maxOf(speech, mic) }
+                .collect { amplitude = it; if (controller.attached) view?.update(OrbMotion.state(engine.assistantState.value, engine.visualError.value), it) }
         }
     }
 

@@ -1,6 +1,8 @@
 package com.example.service
 
 import android.Manifest
+import android.content.SharedPreferences
+import com.example.voice.session.*
 import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
 import android.app.Notification
@@ -43,7 +45,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
 import org.vosk.Model
 import org.vosk.Recognizer
 import java.io.File
@@ -143,6 +144,29 @@ class WakeWordForegroundService : Service() {
             return true
         }
 
+        @Volatile private var queuedCalibration = false
+        fun startCalibration(context: Context): Boolean {
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                VoiceCalibrationController.fail("Falta permiso de micrófono. Concédelo en el diagnóstico."); return false
+            }
+            if (!VoskModelManager.isModelValid(VoskModelManager.getModelDirectory(context))) {
+                VoiceCalibrationController.fail("Descarga primero el modelo Vosk español desde Ajustes."); return false
+            }
+            val engine = com.example.engine.AdisEngine.getInstance(context)
+            if (engine.hasActiveAudioSession() || engine.isSpeakingOrRecent()) {
+                VoiceCalibrationController.fail("Termina la conversación o reproducción antes de calibrar."); return false
+            }
+            VoiceCalibrationController.prepare()
+            val service = instance
+            if (service != null && _isServiceRunning.value && !service.isDestroyed) {
+                service.beginCalibration(); return true
+            }
+            queuedCalibration = true
+            if (!startService(context)) { queuedCalibration = false; VoiceCalibrationController.fail(_lastErrorCode.value); return false }
+            return true
+        }
+        fun resetCalibrationSegment() { instance?.resetSegment = true }
+
         fun cancelCommandListening() {
             queuedCommand = null
             instance?.cancelCommand()
@@ -207,12 +231,12 @@ class WakeWordForegroundService : Service() {
 
     // Contador de errores consecutivos para retraso progresivo ante fallos de AudioRecord
     private var consecutiveErrors = 0
+    private val microphoneRecovery = MicrophoneRecovery()
 
     // Vigilante timestamps
     @Volatile private var lastAudioTimestamp = SystemClock.elapsedRealtime()
     private var pausedTimestamp = 0L
 
-    private var lastPartialText = ""
     @Volatile private var commandMode = false
     private var commandRequest: CommandRequest? = null
     @Volatile private var commandGeneration = 0L
@@ -259,20 +283,23 @@ class WakeWordForegroundService : Service() {
         }
     }
 
-    private val partialCheckRunnable = Runnable {
-        if (!isDestroyed && !isPaused) {
-            val current = lastPartialText.trim()
-            if (current.isNotBlank()) {
-                val match = matchWake(current)
-                if (match.matched && match.isJustActivation) {
-                    Log.d(TAG, "Activación anticipada por parcial")
-                    mainHandler.post {
-                        if (isPaused || isDestroyed) return@post
-                        pauseListeningInternal("Activación anticipada por parcial")
-                        com.example.engine.AdisEngine.getInstance(this@WakeWordForegroundService).handleWakeWordDetected(null, true)
-                    }
-                }
-            }
+    @Volatile private var voiceSettings = VoiceSettings()
+    @Volatile private var resetSegment = false
+    private lateinit var voiceSettingsStore: VoiceSettingsStore
+    private val preferenceListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> voiceSettings = voiceSettingsStore.read() }
+    private fun beginCalibration() {
+        cancelCommand()
+        isPaused = false
+        resetSegment = true
+        mainHandler.removeCallbacks(calibrationTicker)
+        mainHandler.post(calibrationTicker)
+        initOrStartVosk()
+    }
+    private val calibrationTicker = object : Runnable {
+        override fun run() {
+            if (isDestroyed) return
+            VoiceCalibrationController.tick()
+            if (VoiceCalibrationController.running) mainHandler.postDelayed(this, 500L)
         }
     }
 
@@ -300,7 +327,12 @@ class WakeWordForegroundService : Service() {
                     lastAudioTimestamp = now
                     mainHandler.post {
                         stopAudioRecord()
-                        scheduleRestart(400)
+                        val delay = microphoneRecovery.failed()
+                        if (delay == null) {
+                            _lastErrorCode.value = "El micrófono dejó de entregar audio repetidamente. Abre ADIS y reinicia la escucha."
+                            com.example.engine.AdisEngine.getInstance(this@WakeWordForegroundService).onContinuousCaptureError(_lastErrorCode.value)
+                            stopForegroundService()
+                        } else scheduleRestart(delay)
                     }
                 }
 
@@ -315,6 +347,10 @@ class WakeWordForegroundService : Service() {
         Log.d(TAG, "iniciando servicio en onCreate()")
         _listeningState.value = "Iniciando servicio..."
         createNotificationChannel()
+        voiceSettingsStore = VoiceSettingsStore(this)
+        voiceSettings = voiceSettingsStore.read()
+        voiceSettingsStore.preferences.registerOnSharedPreferenceChangeListener(preferenceListener)
+        mainHandler.postDelayed(calibrationTicker, 500L)
 
         // Inicializar WakeLock parcial
         try {
@@ -365,6 +401,7 @@ class WakeWordForegroundService : Service() {
         isDestroyed = false
         isPaused = false
         consecutiveErrors = 0
+        microphoneRecovery.reset()
         lastAudioTimestamp = SystemClock.elapsedRealtime()
         pausedTimestamp = 0L
 
@@ -375,7 +412,8 @@ class WakeWordForegroundService : Service() {
         // Cargar modelo Vosk e iniciar escucha offline
         val queued = queuedCommand
         queuedCommand = null
-        if (queued != null) beginCommand(queued) else initOrStartVosk()
+        if (queuedCalibration) { queuedCalibration = false; beginCalibration() }
+        else if (queued != null) beginCommand(queued) else initOrStartVosk()
 
         return START_STICKY
     }
@@ -596,7 +634,10 @@ class WakeWordForegroundService : Service() {
                         val (model, recognizer) = withContext(Dispatchers.IO) {
                             val model = Model(modelDir.absolutePath)
                             try {
-                                model to Recognizer(model, SAMPLE_RATE.toFloat()).apply { setMaxAlternatives(3) }
+                                model to Recognizer(model, SAMPLE_RATE.toFloat()).apply {
+                                    setMaxAlternatives(0) // One best transcript exposes word-level confidence.
+                                    setWords(true)
+                                }
                             } catch (t: Throwable) {
                                 model.close()
                                 throw t
@@ -617,7 +658,6 @@ class WakeWordForegroundService : Service() {
                     if (isDestroyed) return@launch
                     Log.d(TAG, "Modelo Vosk ($targetType) cargado con éxito.")
                     _loadedModelLabel.value = if (targetType == VoskModelManager.ModelType.HIGH) "Alta precisión" else "Pequeño"
-                    consecutiveErrors = 0
                     startAudioRecordingLoop()
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     // Regla 4: CancellationException no es error ni marca incompatible
@@ -726,17 +766,20 @@ class WakeWordForegroundService : Service() {
                     if (commandMode) {
                         commandRequest?.onReady?.invoke()
                         mainHandler.removeCallbacks(commandTimeout)
-                        mainHandler.postDelayed(commandTimeout, 8000L)
                     }
-                    updateNotification("Escuchando \"Oye Adis\" offline...")
+                    VoiceCalibrationController.ready()
+                    updateNotification(if (commandMode) "Escuchando orden offline" else "Escuchando activación offline")
                     lastAudioTimestamp = SystemClock.elapsedRealtime()
-                    consecutiveErrors = 0
                 }
 
                 Log.d(TAG, "Captura continua de audio iniciada a 16000 Hz Mono")
 
                 val buffer = ByteArray(4096)
+                val pcmShorts = ShortArray(2048)
+                val amplifiedBytes = ByteArray(4096)
                 var lastPartialTime = 0L
+                var session = newVoiceSession(commandMode)
+                var calibrationWasRunning = VoiceCalibrationController.running
 
                 var perfWindowStartTime = SystemClock.elapsedRealtime()
                 var perfTotalProcessNs = 0L
@@ -751,7 +794,6 @@ class WakeWordForegroundService : Service() {
                         // Calcular RMS del buffer
                         var sumSquares = 0.0
                         val sampleCount = bytesRead / 2
-                        val pcmShorts = ShortArray(sampleCount)
                         for (i in 0 until sampleCount) {
                             val low = buffer[i * 2].toInt() and 0xFF
                             val high = buffer[i * 2 + 1].toInt()
@@ -766,7 +808,7 @@ class WakeWordForegroundService : Service() {
                         // Si el nivel RMS es bajo, aplicar ganancia digital suave (con tope para no saturar)
                         val processedBuffer = if (rms < 1500.0 && rms > 10.0) {
                             val gain = (3000.0 / (rms + 1.0)).coerceIn(1.0, 3.0)
-                            val modifiedBytes = ByteArray(bytesRead)
+                            val modifiedBytes = amplifiedBytes
                             for (i in 0 until sampleCount) {
                                 var amplified = (pcmShorts[i] * gain).toInt()
                                 if (amplified > 32767) amplified = 32767
@@ -779,20 +821,35 @@ class WakeWordForegroundService : Service() {
                             buffer
                         }
 
-                        // Pasar los bytes a Vosk midiendo tiempo total para HIGH (acceptWaveForm, partialResult y result juntos)
                         val t0 = System.nanoTime()
-                        val isFinalSilence = recognizer.acceptWaveForm(processedBuffer, bytesRead)
-                        if (isFinalSilence) {
-                            val jsonResult = recognizer.result
-                            handleVoskResultJson(jsonResult)
-                        } else {
-                            val now = SystemClock.elapsedRealtime()
-                            if (now - lastPartialTime > 250L) {
-                                lastPartialTime = now
-                                val jsonPartial = recognizer.partialResult
-                                handleVoskPartialJson(jsonPartial)
-                            }
+                        val now = SystemClock.elapsedRealtime()
+                        microphoneRecovery.audio(now)
+                        val calibrating = VoiceCalibrationController.running
+                        if (resetSegment || calibrationWasRunning != calibrating) {
+                            recognizer.reset(); session = newVoiceSession(commandMode)
+                            resetSegment = false; calibrationWasRunning = calibrating
+                            if (calibrating) VoiceCalibrationController.ready()
                         }
+                        session.updateSettings(voiceSettings)
+                        if (calibrating) VoiceCalibrationController.frame(now, normRms)
+                        else handleVoiceEvent(session.frame(now, normRms))
+                        val isFinalSilence = recognizer.acceptWaveForm(processedBuffer, bytesRead)
+                        if (isFinalSilence || now - lastPartialTime >= 180L) {
+                            lastPartialTime = now
+                            val parsed = VoskTranscriptParser.parse(if (isFinalSilence) recognizer.result else recognizer.partialResult)
+                            if (calibrating) {
+                                if (isFinalSilence) VoiceCalibrationController.transcript(now, parsed.first, parsed.second)
+                            } else handleVoiceEvent(session.transcript(parsed.first, isFinalSilence, now, parsed.second), session.text())
+                        }
+                        if (!calibrating && session.shouldFinalize(now)) {
+                            val tail = VoskTranscriptParser.parse(recognizer.finalResult)
+                            handleVoiceEvent(session.transcript(tail.first, true, now, tail.second), session.text())
+                            val event = session.finish()
+                            if (event != null) handleVoiceEvent(event)
+                            // Nothing can process another utterance before the main-thread result releases this recorder.
+                            break
+                        }
+                        if (!calibrating && sessionEnded) break
                         val elapsedNs = System.nanoTime() - t0
 
                         // Regla 7: Si con HIGH el promedio supera el 70% de duración de audio durante 8s seguidos -> fallback
@@ -840,7 +897,15 @@ class WakeWordForegroundService : Service() {
             } catch (e: Exception) {
                 if (isActive && !isPaused && !isDestroyed) mainHandler.post {
                     consecutiveErrors++
-                    val delay = calculateBackoffDelay()
+                    val delay = microphoneRecovery.failed()
+                    if (delay == null) {
+                        _lastErrorCode.value = "El micrófono falló repetidamente. Abre ADIS y reinicia la escucha tras revisar permisos."
+                        VoiceCalibrationController.fail(_lastErrorCode.value)
+                        if (commandMode) finishCommand(null, _lastErrorCode.value)
+                        else com.example.engine.AdisEngine.getInstance(this@WakeWordForegroundService).onContinuousCaptureError(_lastErrorCode.value)
+                        stopForegroundService()
+                        return@post
+                    }
                     _lastErrorCode.value = "AudioRecord error: ${e.message}"
                     _listeningState.value = "Error de micrófono, reintentando..."
                     scheduleRestart(delay)
@@ -857,136 +922,67 @@ class WakeWordForegroundService : Service() {
         }
     }
 
-    private fun getSensitivity(): WakeWordMatcher.Sensitivity {
-        val prefs = getSharedPreferences("adis_voice_prefs", Context.MODE_PRIVATE)
-        val s = prefs.getString("sensitivity", "NORMAL") ?: "NORMAL"
-        return try { WakeWordMatcher.Sensitivity.valueOf(s) } catch (e: Exception) { WakeWordMatcher.Sensitivity.NORMAL }
-    }
-
-    private fun matchWake(text: String): WakeWordMatchResult {
-        val regular = WakeWordMatcher.match(text, getSensitivity())
-        return if (regular.matched) regular else WakeCalibration.match(this, text) ?: regular
-    }
-
-    private fun handleVoskPartialJson(jsonStr: String) {
-        if (commandMode) return
-        try {
-            val obj = JSONObject(jsonStr)
-            val partial = obj.optString("partial", "").trim()
-            if (partial.isNotBlank()) {
-                mainHandler.post {
-                    val timeStr = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
-                    _lastHeardText.value = "Audio procesado localmente"
-                }
-                val match = matchWake(partial)
-                if (match.matched) {
-                    mainHandler.post {
-                        _listeningState.value = "Escuchando comando..."
-                    }
-                    if (partial != lastPartialText) {
-                        lastPartialText = partial
-                        mainHandler.removeCallbacks(partialCheckRunnable)
-                        mainHandler.postDelayed(partialCheckRunnable, 700L)
-                    }
-                } else {
-                    lastPartialText = ""
-                    mainHandler.removeCallbacks(partialCheckRunnable)
-                }
-            }
-        } catch (_: Exception) {}
-    }
-
-    private fun handleVoskResultJson(jsonStr: String) {
-        mainHandler.removeCallbacks(partialCheckRunnable)
-        lastPartialText = ""
-        try {
-            val obj = JSONObject(jsonStr)
-            val alternatives = obj.optJSONArray("alternatives")
-            val candidateTexts = mutableListOf<String>()
-            if (alternatives != null) {
-                for (i in 0 until alternatives.length()) {
-                    val alt = alternatives.optJSONObject(i)
-                    val t = alt?.optString("text", "")?.trim() ?: ""
-                    if (t.isNotBlank()) candidateTexts.add(t)
-                }
-            }
-            val mainText = obj.optString("text", "").trim()
-            if (mainText.isNotBlank() && !candidateTexts.contains(mainText)) {
-                candidateTexts.add(mainText)
-            }
-
-            if (commandMode) {
-                val generation = commandGeneration
-                val text = mainText.ifBlank { candidateTexts.firstOrNull().orEmpty() }
-                if (text.isNotBlank()) mainHandler.post {
-                    if (commandMode && generation == commandGeneration && !isDestroyed) finishCommand(text, null)
-                }
-                return
-            }
-
-            var matchedResult: WakeWordMatchResult? = null
-            var bestText = ""
-            for (text in candidateTexts) {
-                val match = matchWake(text)
-                if (match.matched) {
-                    matchedResult = match
-                    bestText = text
-                    break
-                }
-            }
-
-            if (matchedResult == null && candidateTexts.isNotEmpty()) {
-                bestText = mainText.ifBlank { candidateTexts.first() }
-                matchedResult = matchWake(bestText)
-            }
-
-            if (bestText.isNotBlank()) {
-                mainHandler.post {
-                    val timeStr = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
-                    _lastHeardText.value = if (matchedResult?.matched == true) "Activación reconocida offline" else "Audio sin activación"
-                    consecutiveErrors = 0
-                    
-                    val activated = matchedResult?.matched == true
-                    val entry = HeardEntry(if (activated) matchedResult?.matchedPhrase.orEmpty() else "Audio sin activación", System.currentTimeMillis(), activated, if (activated) "Activado" else "No coincide")
-                    recentHeardEntries.value = (listOf(entry) + recentHeardEntries.value).take(20)
-                    
-                    if (activated) {
-                        lastWakeDetectionTime.value = System.currentTimeMillis()
-                        lastWakeDetectionPhrase.value = matchedResult?.matchedPhrase.orEmpty()
-                        wakeDetectionCount.value = wakeDetectionCount.value + 1
-                    }
-                }
-
-                Log.d(TAG, "Resultado final de Vosk procesado")
-
-                if (matchedResult?.matched == true) {
-                    Log.d(TAG, "Palabra de activación detectada")
-
-                    mainHandler.post {
-                        if (isPaused || isDestroyed) return@post
-                        pauseListeningInternal("Procesando 'Oye Adis'")
-                        com.example.engine.AdisEngine.getInstance(this@WakeWordForegroundService).handleWakeWordDetected(
-                            matchedResult.remainingCommand,
-                            matchedResult.isJustActivation
-                        )
-                    }
-                }
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "Error parseando resultado de Vosk: ${e.message}")
+    @Volatile private var sessionEnded = false
+    private fun newVoiceSession(command: Boolean): ContinuousVoiceSession {
+        sessionEnded = false
+        return ContinuousVoiceSession(voiceSettings, command) { text, level ->
+            val regular = WakeWordMatcher.match(text, level)
+            if (regular.matched || level == WakeWordMatcher.Sensitivity.STRICT) regular
+            else WakeCalibration.match(this, text) ?: regular
         }
     }
 
-    /**
-     * Calcula el retraso progresivo ante errores seguidos de AudioRecord:
-     * 400 ms -> 800 ms -> 1500 ms -> máx 3000 ms.
-     */
-    private fun calculateBackoffDelay(): Long {
-        return when (consecutiveErrors) {
-            0 -> 400L
-            1 -> 800L
-            2 -> 1500L
-            else -> 3000L
+    private fun handleVoiceEvent(event: ContinuousVoiceSession.Event?, wakeText: String? = null) {
+        when (event) {
+            ContinuousVoiceSession.Event.WakeConfirmed -> {
+                val generation = commandGeneration
+                val wakeLabel = (WakeWordMatcher.match(wakeText.orEmpty()).matchedPhrase
+                    ?: WakeCalibration.match(this, wakeText.orEmpty())?.matchedPhrase ?: "oye adis").take(48)
+                mainHandler.post {
+                    if (!isDestroyed && !isPaused && generation == commandGeneration && !VoiceCalibrationController.running) {
+                        _listeningState.value = "Activación confirmada; escuchando la frase continua"
+                        _lastHeardText.value = "Oye ADIS reconocido"
+                        lastWakeDetectionTime.value = System.currentTimeMillis()
+                        lastWakeDetectionPhrase.value = "Oye ADIS"
+                        wakeDetectionCount.value++
+                        recentHeardEntries.value = (listOf(HeardEntry(wakeLabel, System.currentTimeMillis(), true, "Confirmado con filtro acústico")) + recentHeardEntries.value).take(20)
+                        com.example.engine.AdisEngine.getInstance(this).onContinuousWakeConfirmed()
+                    }
+                }
+            }
+            is ContinuousVoiceSession.Event.Completed -> {
+                sessionEnded = true
+                val generation = commandGeneration
+                mainHandler.post {
+                    if (isDestroyed || isPaused || generation != commandGeneration) return@post
+                    if (commandMode) finishCommand(event.command, null)
+                    else {
+                        pauseListeningInternal("Fin de frase continua")
+                        com.example.engine.AdisEngine.getInstance(this).handleContinuousWakeCompleted(event.command, event.isolatedWake)
+                    }
+                }
+            }
+            ContinuousVoiceSession.Event.TooLong, ContinuousVoiceSession.Event.UncertainWake -> {
+                sessionEnded = true
+                val generation = commandGeneration
+                val message = if (event == ContinuousVoiceSession.Event.TooLong)
+                    "La orden superó el tiempo máximo; no se ejecutó. Intenta una frase más corta."
+                else "No pude confirmar la activación final; no ejecuté la orden. Repite Oye ADIS."
+                mainHandler.post {
+                    if (isDestroyed || generation != commandGeneration) return@post
+                    if (commandMode) finishCommand(null, message)
+                    else {
+                        pauseListeningInternal("Fin de captura sin ejecución")
+                        com.example.engine.AdisEngine.getInstance(this).onContinuousCaptureError(message)
+                    }
+                }
+            }
+            ContinuousVoiceSession.Event.InitialSilence -> {
+                sessionEnded = true
+                val generation = commandGeneration
+                mainHandler.post { if (commandMode && !isDestroyed && generation == commandGeneration) finishCommand(null, "No se detectó una orden antes del plazo de silencio inicial.") }
+            }
+            null -> Unit
         }
     }
 
@@ -1011,8 +1007,6 @@ class WakeWordForegroundService : Service() {
         // stop() desbloquea read(); el worker libera el recurso antes del relevo.
         try { audioRecord?.stop() } catch (_: Exception) { }
         synchronized(captureLock) { }
-        lastPartialText = ""
-        mainHandler.removeCallbacks(partialCheckRunnable)
     }
 
     fun pauseListeningInternal(reason: String) {
@@ -1023,7 +1017,7 @@ class WakeWordForegroundService : Service() {
         _listeningState.value = "Pausado"
 
         mainHandler.removeCallbacks(restartRunnable)
-        mainHandler.removeCallbacks(partialCheckRunnable)
+
         stopAudioRecord()
     }
 
@@ -1035,6 +1029,7 @@ class WakeWordForegroundService : Service() {
         pauseReason = ""
         pausedTimestamp = 0L
         consecutiveErrors = 0
+        microphoneRecovery.reset()
         scheduleRestart(300)
     }
 
@@ -1054,7 +1049,7 @@ class WakeWordForegroundService : Service() {
         mainHandler.removeCallbacks(stableHighMarkerRunnable)
         mainHandler.removeCallbacks(restartRunnable)
         mainHandler.removeCallbacks(watchdogRunnable)
-        mainHandler.removeCallbacks(partialCheckRunnable)
+
         stopAudioRecord()
 
         try {
@@ -1089,6 +1084,9 @@ class WakeWordForegroundService : Service() {
         Log.d(TAG, "onDestroy() - Liberando todos los recursos de Vosk y AudioRecord")
         finishCommand(null, "Android detuvo el servicio offline. Abre ADIS para reiniciarlo.")
         instance = null
+        if (::voiceSettingsStore.isInitialized) voiceSettingsStore.preferences.unregisterOnSharedPreferenceChangeListener(preferenceListener)
+        mainHandler.removeCallbacks(calibrationTicker)
+        if (VoiceCalibrationController.running) VoiceCalibrationController.fail("El servicio de micrófono se detuvo. Abre ADIS y reinícialo antes de calibrar.")
         isDestroyed = true
         _isServiceRunning.value = false
         _listeningState.value = "Detenido"
@@ -1102,7 +1100,7 @@ class WakeWordForegroundService : Service() {
         mainHandler.removeCallbacks(stableHighMarkerRunnable)
         mainHandler.removeCallbacks(restartRunnable)
         mainHandler.removeCallbacks(watchdogRunnable)
-        mainHandler.removeCallbacks(partialCheckRunnable)
+
         stopAudioRecord()
 
         try {

@@ -22,7 +22,7 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
-/** Shared bounded renderer: no bitmaps, particles, blur layers or allocations in the frame loop. */
+/** Bounded shared renderer with cached paths/gradients; no bitmap animation or blur layers. */
 class EnergyOrbView(context: Context) : View(context) {
     var state = OrbVisualState.IDLE
     var amplitude = 0f
@@ -31,6 +31,10 @@ class EnergyOrbView(context: Context) : View(context) {
     private val colors = intArrayOf(0xFF00E5FF.toInt(), 0xFF2979FF.toInt(), 0xFF9D4DFF.toInt())
     private val shaders = arrayOfNulls<Shader>(3)
     private var halo: Shader? = null
+    private var core: Shader? = null
+    private var sheen: Shader? = null
+    private var smoothedSpeed = 0.28f
+    private var smoothedDeformation = 0.05f
     private var phase = 0f
     private var lastFrame = 0L
     private var smoothedAmplitude = 0f
@@ -45,21 +49,35 @@ class EnergyOrbView(context: Context) : View(context) {
         if (r <= 0) return
         for (i in shaders.indices) shaders[i] = LinearGradient(w * 0.15f, h * 0.15f, w * 0.85f, h * 0.85f,
             intArrayOf(Color.TRANSPARENT, colors[i], 0xFFB2FFFF.toInt(), colors[(i + 1) % 3], Color.TRANSPARENT), null, Shader.TileMode.CLAMP)
-        halo = RadialGradient(w / 2f, h / 2f, r * 1.18f, intArrayOf(0x071453FF, 0x202979FF, Color.TRANSPARENT), null, Shader.TileMode.CLAMP)
+        halo = RadialGradient(w / 2f, h / 2f, r * 1.18f, intArrayOf(0x302353B5, 0x482979FF, Color.TRANSPARENT), null, Shader.TileMode.CLAMP)
+        core = RadialGradient(w * 0.43f, h * 0.39f, r * 0.96f,
+            intArrayOf(0xE037D5F2.toInt(), 0xC12D4CBF.toInt(), 0xA823185B.toInt(), 0x35100936), floatArrayOf(0f, 0.24f, 0.73f, 1f), Shader.TileMode.CLAMP)
+        sheen = RadialGradient(w * 0.34f, h * 0.31f, r * 0.50f,
+            intArrayOf(0xA4D9FFFF.toInt(), 0x38337BFF, Color.TRANSPARENT), null, Shader.TileMode.CLAMP)
     }
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val now = SystemClock.uptimeMillis()
         val dt = if (lastFrame == 0L) 0f else ((now - lastFrame) / 1000f).coerceAtMost(0.10f)
         lastFrame = now
-        val target = if (amplitude.isFinite()) amplitude.coerceIn(0f, 1f) else 0f
+        val input = if (amplitude.isFinite()) amplitude.coerceIn(0f, 1f) else 0f
+        // Display gain only: typical microphone RMS is much smaller than full-scale PCM.
+        val target = if (state == OrbVisualState.LISTENING) (input * 8f).coerceAtMost(1f) else input
         smoothedAmplitude += (target - smoothedAmplitude) * 0.24f
         val motion = OrbMotion.forState(state, smoothedAmplitude)
-        phase = (phase + dt * motion.speed) % (PI.toFloat() * 200f)
+        val blend = (dt * 7f).coerceIn(0f, 1f)
+        smoothedSpeed += (motion.speed - smoothedSpeed) * blend
+        smoothedDeformation += (motion.deformation - smoothedDeformation) * blend
+        phase = (phase + dt * smoothedSpeed) % (PI.toFloat() * 200f)
         val cx = width / 2f; val cy = height / 2f
         val r = minOf(width, height) * 0.39f
         paint.style = Paint.Style.FILL; paint.shader = halo; paint.alpha = 255
         canvas.drawCircle(cx, cy, r * 1.18f, paint)
+        val breath = 1f + sin(phase * 2f) * (if (state == OrbVisualState.SPEAKING) 0.028f else 0.012f)
+        paint.shader = core; paint.alpha = 255
+        canvas.drawOval(cx - r * 0.76f * breath, cy - r * 0.79f, cx + r * 0.76f * breath, cy + r * 0.79f, paint)
+        paint.shader = sheen
+        canvas.drawOval(cx - r * 0.76f, cy - r * 0.79f, cx + r * 0.76f, cy + r * 0.79f, paint)
         paint.style = Paint.Style.STROKE
         for (layer in ribbons.indices) {
             val path = ribbons[layer]; path.rewind()
@@ -67,15 +85,16 @@ class EnergyOrbView(context: Context) : View(context) {
             for (i in 0..96) {
                 val angle = i * (2f * PI.toFloat() / 96f)
                 val radius = r * (0.83f + 0.11f * sin(shift + phase * 0.33f)) *
-                    (1f + motion.deformation * sin(angle * 3f + phase * 1.7f + shift))
-                val x = cx + cos(angle + shift * 0.24f) * radius
-                val y = cy + sin(angle + shift * 0.24f) * radius * (0.68f + 0.22f * sin(phase * 0.45f + shift))
+                    (1f + smoothedDeformation * sin(angle * 3f + phase * 1.7f + shift))
+                val rotation = if (state == OrbVisualState.PROCESSING) phase * 0.18f else phase * 0.035f
+                val x = cx + cos(angle + shift * 0.24f + rotation) * radius
+                val y = cy + sin(angle + shift * 0.24f + rotation) * radius * (0.68f + 0.22f * sin(phase * 0.45f + shift))
                 if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
             }
             path.close(); paint.shader = shaders[layer % 3]
-            paint.strokeWidth = r * 0.045f; paint.alpha = 30
+            paint.strokeWidth = r * 0.045f; paint.alpha = 55
             canvas.drawPath(path, paint)
-            paint.strokeWidth = r * 0.009f; paint.alpha = 190
+            paint.strokeWidth = r * 0.009f; paint.alpha = 220
             canvas.drawPath(path, paint)
         }
         // Subtle internal A filament, fully translucent.

@@ -28,6 +28,8 @@ class EnergyOrbRendererTest {
         val idle = pixels()
         assertEquals(0, idle[0])
         assertTrue(idle.count { it != 0 } > 500)
+        assertTrue(android.graphics.Color.alpha(idle[110 * 220 + 110]) > 150)
+        assertNotEquals(idle[110 * 220 + 110], idle[90 * 220 + 90])
         view.state = OrbVisualState.SPEAKING; view.amplitude = 1f
         ShadowSystemClock.advanceBy(Duration.ofMillis(100))
         val speaking = pixels()

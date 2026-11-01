@@ -57,7 +57,8 @@ object WakeCalibration {
             if (words.size < length) continue
             val prefix = words.take(length).joinToString(" ")
             if ((positive[prefix] ?: 0) >= 2 && (negative[prefix] ?: 0) == 0) {
-                val remaining = words.drop(length).joinToString(" ").ifBlank { null }
+                val spans = Regex("[\\p{L}\\p{N}]+").findAll(transcript).toList()
+                val remaining = transcript.substring(spans[length - 1].range.last + 1).trimStart(' ', ',', ':', ';', '!', '.', '—', '-').ifBlank { null }
                 return WakeWordMatchResult(true, prefix, remaining, remaining == null)
             }
         }
