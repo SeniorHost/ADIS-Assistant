@@ -25,9 +25,12 @@ class GeminiManager(
         .connectTimeout(15, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS)
         .callTimeout(40, TimeUnit.SECONDS).build(),
     private val baseUrl: String = "https://generativelanguage.googleapis.com/v1beta/models",
-    private val models: List<String> = listOf("gemini-3.5-flash-lite", "gemini-3.8-flash")
+    private val models: List<String> = listOf("gemini-3.5-flash-lite", "gemini-3.8-flash"),
+    private val cooldown: ApiCooldown = ApiCooldown()
 ) {
     suspend fun processUserQuery(query: String, conversationHistory: List<ChatMessage> = emptyList()): Result<AdisIntentResult> = withContext(Dispatchers.IO) {
+        val waitSeconds = cooldown.remainingSeconds()
+        if (waitSeconds > 0) return@withContext Result.failure(IllegalStateException("Cuota agotada (HTTP 429). Espera $waitSeconds segundos antes de otra consulta externa. Los comandos locales siguen disponibles."))
         if (query.isBlank()) return@withContext Result.failure(IllegalArgumentException("La consulta está vacía."))
         val key = getCustomApiKey()?.trim().takeUnless { it.isNullOrEmpty() }
             ?: BuildConfig.GEMINI_API_KEY.trim()
@@ -37,10 +40,7 @@ class GeminiManager(
         try {
             for ((index, model) in models.withIndex()) {
                 val contents = JSONArray()
-                conversationHistory.takeLast(2).forEach { message ->
-                    if (message.text.trim() != query.trim()) contents.put(JSONObject().put("role", if (message.sender == "user") "user" else "model")
-                        .put("parts", JSONArray().put(JSONObject().put("text", message.text))))
-                }
+                // Only the explicit external question leaves the device; local history is never sent.
                 contents.put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", query))))
                 val body = JSONObject().put("contents", contents)
                     .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text",
@@ -51,6 +51,10 @@ class GeminiManager(
                     .header("x-goog-api-key", key).post(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType())).build()
                 client.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) {
+                        if (response.code == 429) {
+                            val wait = cooldown.record429(response.header("Retry-After"))
+                            return@withContext Result.failure(IllegalStateException("Cuota agotada (HTTP 429). Reintenta una consulta externa en $wait segundos. Los comandos locales siguen disponibles."))
+                        }
                         if ((response.code == 404 || (fresh && response.code == 400)) && index < models.lastIndex) return@use
                         return@withContext Result.failure(IllegalStateException(OnlineQueryPolicy.httpError(response.code)))
                     }

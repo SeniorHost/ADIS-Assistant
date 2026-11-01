@@ -46,6 +46,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -626,11 +627,29 @@ private fun RequirementsSection(
     onGrantMic: () -> Unit
 ) {
     val context = LocalContext.current
+    val overlayDiagnostic by com.example.ui.overlay.OrbOverlayManager.diagnostic.collectAsState()
+    val offlineDiagnostic by WakeWordForegroundService.listeningState.collectAsState()
+    val offlineError by WakeWordForegroundService.lastErrorCode.collectAsState()
+    val ttsDiagnostic by viewModel.voiceManager.ttsDiagnostic.collectAsState()
+    val actionPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { viewModel.checkPermissions() }
     val phoneLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { viewModel.checkPermissions() }
 
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text("Diagnóstico real: $offlineDiagnostic", color = TextSecondary, fontSize = 12.sp)
+        Text(overlayDiagnostic, color = TextSecondary, fontSize = 12.sp)
+        Text(ttsDiagnostic, color = TextSecondary, fontSize = 12.sp)
+        if (offlineError != "Ninguno") Text(offlineError, color = StatusRed, fontSize = 12.sp)
+        Text("Si Android detuvo ADIS, abre esta pantalla y pulsa Iniciar. Vosk necesita un modelo descargado, permiso de micrófono y servicio activo; el orbe necesita Mostrar sobre otras apps y pantalla desbloqueada.", color = TextSecondary, fontSize = 12.sp)
+        CheckRow("Cámara para linterna", permissions.hasCamera, if (permissions.hasCamera) null else "Conceder permiso") {
+            actionPermissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            CheckRow("Finalizar llamadas (sujeto a Android)", permissions.hasAnswerCalls, if (permissions.hasAnswerCalls) null else "Conceder permiso") {
+                actionPermissionLauncher.launch(Manifest.permission.ANSWER_PHONE_CALLS)
+            }
+        }
         Text("Requisitos", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
 
         CheckRow("Micrófono", permissions.hasMic, if (permissions.hasMic) null else "Conceder permiso", onGrantMic)

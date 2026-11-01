@@ -19,7 +19,8 @@ import java.util.Locale
 import java.util.UUID
 
 class AdisVoiceManager(
-    private val context: Context
+    private val context: Context,
+    private val offlineInput: OfflineCommandInput = ServiceCommandInput(context)
 ) : RecognitionListener {
 
     companion object {
@@ -32,6 +33,7 @@ class AdisVoiceManager(
     private var speechRecognizer: SpeechRecognizer? = null
     private var textToSpeech: TextToSpeech? = null
     private var isTtsReady = false
+    val ttsDiagnostic = MutableStateFlow("Preparando voz local")
 
     private val _isListening = MutableStateFlow(false)
     val isListening: StateFlow<Boolean> = _isListening.asStateFlow()
@@ -70,6 +72,12 @@ class AdisVoiceManager(
     }
 
     // Cancelar la escucha manual si no hay voz en 8 segundos
+    private val sessionBudgetTimeout = Runnable {
+        if (recognitionActive) {
+            stopListening()
+            onSpeechError?.invoke("La captura offline no finalizó. Revisa el modelo y el servicio en el diagnóstico.")
+        }
+    }
     private val silenceTimeoutRunnable = Runnable {
         if (_isListening.value) {
             Log.w(TAG, "Escucha manual cancelada por inactividad (sin voz en 8s)")
@@ -123,7 +131,10 @@ class AdisVoiceManager(
                         }
                     }
                 })
-                isTtsReady = true
+                val localVoice = runCatching { textToSpeech?.voices?.firstOrNull { !it.isNetworkConnectionRequired && it.locale.language == "es" } }.getOrNull()
+                isTtsReady = localVoice != null
+                if (localVoice != null) textToSpeech?.voice = localVoice
+                ttsDiagnostic.value = if (isTtsReady) "Voz española instalada, sin red" else "Instala una voz española offline en los ajustes TTS de Android. La escucha Vosk sigue disponible."
                 Log.d(TAG, "TextToSpeech inicializado correctamente en español")
             } else {
                 Log.e(TAG, "Error inicializando TextToSpeech: status=$status")
@@ -216,58 +227,34 @@ class AdisVoiceManager(
             // Asegurar que el servicio no use el micrófono
             WakeWordForegroundService.pauseListening("Micrófono manual activo")
 
-            if (!SpeechRecognizer.isRecognitionAvailable(context)) {
-                onSpeechError?.invoke("El reconocimiento de voz no está disponible en este dispositivo.")
-                WakeWordForegroundService.resumeListening()
-                return@post
-            }
-
             destroyRecognizer()
-
-            try {
-                speechRecognizer = SpeechRecognizer.createSpeechRecognizer(context).apply {
-                    val generation = ++recognitionGeneration
-                    fun current() = generation == recognitionGeneration
-                    setRecognitionListener(object : RecognitionListener {
-                        override fun onReadyForSpeech(p: Bundle?) { if (current()) this@AdisVoiceManager.onReadyForSpeech(p) }
-                        override fun onBeginningOfSpeech() { if (current()) this@AdisVoiceManager.onBeginningOfSpeech() }
-                        override fun onRmsChanged(v: Float) { if (current()) this@AdisVoiceManager.onRmsChanged(v) }
-                        override fun onBufferReceived(b: ByteArray?) { if (current()) this@AdisVoiceManager.onBufferReceived(b) }
-                        override fun onEndOfSpeech() { if (current()) this@AdisVoiceManager.onEndOfSpeech() }
-                        override fun onError(e: Int) { if (current()) this@AdisVoiceManager.onError(e) }
-                        override fun onResults(b: Bundle?) { if (current()) this@AdisVoiceManager.onResults(b) }
-                        override fun onPartialResults(b: Bundle?) { if (current()) this@AdisVoiceManager.onPartialResults(b) }
-                        override fun onEvent(t: Int, b: Bundle?) { if (current()) this@AdisVoiceManager.onEvent(t, b) }
-                    })
+            val generation = ++recognitionGeneration
+            recognitionActive = true
+            _isListening.value = true
+            _partialTranscript.value = ""
+            _audioAmplitude.value = 0f
+            var readyReceived = false
+            mainHandler.removeCallbacks(sessionBudgetTimeout)
+            mainHandler.postDelayed(sessionBudgetTimeout, 30000L)
+            offlineInput.start(onText = { text ->
+                mainHandler.post {
+                    if (generation != recognitionGeneration || !recognitionActive) return@post
+                    onResults(Bundle().apply { putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION, arrayListOf(text)) })
                 }
-
-                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, "es-CL")
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "es-CL")
-                    putExtra(RecognizerIntent.EXTRA_ONLY_RETURN_LANGUAGE_PREFERENCE, "es-CL")
-                    putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                    putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+            }, onError = { message ->
+                mainHandler.post {
+                    if (generation != recognitionGeneration || !recognitionActive) return@post
+                    stopListeningInternal(resumeForegroundService = true)
+                    onSpeechError?.invoke(message)
                 }
-
-                recognitionActive = true
-                speechRecognizer?.startListening(intent)
-                _isListening.value = true
-                _partialTranscript.value = ""
-                _audioAmplitude.value = 0f
-                Log.d(TAG, "Iniciado reconocimiento de voz manual (es-CL)")
-
-                // Iniciar timeout de silencio de 8 segundos
-                mainHandler.removeCallbacks(silenceTimeoutRunnable)
-                mainHandler.postDelayed(silenceTimeoutRunnable, MANUAL_LISTENING_TIMEOUT_MS)
-            } catch (e: Exception) {
-                Log.e(TAG, "Error iniciando speechRecognizer: ${e.message}", e)
-                recognitionActive = false
-                destroyRecognizer()
-                _isListening.value = false
-                WakeWordForegroundService.resumeListening()
-                onSpeechError?.invoke("No se pudo iniciar el micrófono: ${e.message}")
-            }
+            }, onReady = {
+                mainHandler.post {
+                    if (generation != recognitionGeneration || !recognitionActive || readyReceived) return@post
+                    readyReceived = true
+                    mainHandler.removeCallbacks(silenceTimeoutRunnable)
+                    mainHandler.postDelayed(silenceTimeoutRunnable, MANUAL_LISTENING_TIMEOUT_MS)
+                }
+            })
         }
     }
 
@@ -277,6 +264,7 @@ class AdisVoiceManager(
 
     private fun stopListeningInternal(resumeForegroundService: Boolean) {
         mainHandler.removeCallbacks(silenceTimeoutRunnable)
+        mainHandler.removeCallbacks(sessionBudgetTimeout)
         try {
             speechRecognizer?.stopListening()
         } catch (e: Exception) {
@@ -291,8 +279,10 @@ class AdisVoiceManager(
     }
 
     private fun destroyRecognizer() {
+        mainHandler.removeCallbacks(sessionBudgetTimeout)
         recognitionGeneration++
         recognitionActive = false
+        offlineInput.stop()
         try {
             speechRecognizer?.setRecognitionListener(null)
             speechRecognizer?.destroy()

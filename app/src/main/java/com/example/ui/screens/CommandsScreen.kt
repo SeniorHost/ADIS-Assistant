@@ -33,6 +33,10 @@ fun CommandsScreen(viewModel: AdisViewModel, modifier: Modifier = Modifier) {
     }
     val ready = remember(permissions, refresh, settings.customApiKey) {
         buildSet {
+            if (permissions.hasCamera) add("Cámara")
+            if (permissions.hasAnswerCalls) add("Finalizar llamadas")
+            if (android.content.Intent(android.provider.AlarmClock.ACTION_SET_ALARM).resolveActivity(context.packageManager) != null) add("Reloj compatible")
+            if (android.content.Intent(android.content.Intent.ACTION_SENDTO, android.net.Uri.parse("smsto:")).resolveActivity(context.packageManager) != null) add("Mensajes compatible")
             if (permissions.hasContacts) add("Contactos")
             if (permissions.hasCallPhone) add("Teléfono")
             if (permissions.hasAccessibilityAccess) add("Accesibilidad")
@@ -47,7 +51,7 @@ fun CommandsScreen(viewModel: AdisViewModel, modifier: Modifier = Modifier) {
     var category by rememberSaveable { mutableStateOf("Todos") }
     Column(modifier.padding(horizontal = 16.dp)) {
         Text("Comandos", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(top = 16.dp))
-        Text("El estado indica los requisitos detectados. Sin Internet se refiere a la ejecución local; el dictado de Android puede necesitar red.", style = MaterialTheme.typography.bodySmall)
+        Text("El estado indica los requisitos detectados. Vosk reconoce activación y órdenes sin red tras descargar el modelo. Las apps externas pueden requerir conexión o confirmación.", style = MaterialTheme.typography.bodySmall)
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             (listOf("Todos") + CommandRegistry.categories).forEach { name ->
                 FilterChip(selected = category == name, onClick = { category = name }, label = { Text(name) })

@@ -61,6 +61,7 @@ class AdisEngine private constructor(private val context: Application) {
 
     private val geminiManager = GeminiManager(
         getCustomApiKey = { _settings.value.customApiKey },
+        cooldown = com.example.data.api.GeminiQuota.cooldown,
         isConnected = {
             val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
             manager.getNetworkCapabilities(manager.activeNetwork)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
@@ -212,18 +213,14 @@ class AdisEngine private constructor(private val context: Application) {
             // el estado hasta recibir onResults() o onError().
         }
 
-        engineScope.launch {
-            voiceManager.isSpeaking.collect { speaking ->
-                if (!speaking && _assistantState.value == AssistantState.SPEAKING) {
-                    _assistantState.value = AssistantState.IDLE
-                }
-            }
-        }
+
     }
+
+    private var interactionEpoch = 0L
 
     fun hasActiveAudioSession(): Boolean =
         voiceManager.isListening.value || voiceManager.isSpeaking.value ||
-            _assistantState.value != AssistantState.IDLE
+            _assistantState.value == AssistantState.LISTENING || _assistantState.value == AssistantState.SPEAKING
 
     fun isSpeakingOrRecent(): Boolean {
         return _assistantState.value == AssistantState.SPEAKING || _assistantState.value == AssistantState.THINKING
@@ -244,6 +241,7 @@ class AdisEngine private constructor(private val context: Application) {
     }
 
     fun startListening() {
+        interactionEpoch++ // Manual listening also supersedes an older external answer.
         visualError.value = false
         _assistantState.value = AssistantState.LISTENING
         _statusBannerMessage.value = null
@@ -251,11 +249,13 @@ class AdisEngine private constructor(private val context: Application) {
     }
 
     fun testWakeWord() {
+        com.example.ui.overlay.OrbOverlayManager.onWakeDetected(application)
         WakeWordForegroundService.pauseListening("Prueba manual iniciada")
         handleWakeWordOnly()
     }
 
     fun handleWakeWordDetected(command: String?, justActivation: Boolean) {
+        com.example.ui.overlay.OrbOverlayManager.onWakeDetected(application)
         engineScope.launch {
             if (hasActiveAudioSession()) return@launch
             if (justActivation || command.isNullOrBlank()) {
@@ -268,6 +268,7 @@ class AdisEngine private constructor(private val context: Application) {
     }
 
     private fun handleWakeWordOnly() {
+        interactionEpoch++
         wakeWordTimeoutJob?.cancel()
         awaitingWakeCommand = true
         _assistantState.value = AssistantState.SPEAKING
@@ -285,7 +286,29 @@ class AdisEngine private constructor(private val context: Application) {
         }
     }
 
+    private val localBoundary = com.example.local.LocalQueryBoundary(
+        com.example.local.LocalCommandCoordinator(com.example.local.AndroidLocalActions(application))
+    )
+
     fun processUserQuery(query: String) {
+        if (query.isBlank()) return
+        val epoch = ++interactionEpoch
+        visualError.value = false
+        engineScope.launch {
+            _assistantState.value = AssistantState.THINKING
+            localBoundary.dispatch(query, onLocal = localResult@{ outcome ->
+                if (epoch != interactionEpoch) return@localResult
+                wakeWordTimeoutJob?.cancel()
+                awaitingWakeCommand = false
+                _statusBannerMessage.value = outcome.message
+                chatDao.insert(ChatMessage(sender = "user", text = query))
+                chatDao.insert(ChatMessage(sender = "adis", text = outcome.message))
+                speak(outcome.message)
+            }, otherwise = { processLegacyUserQuery(query, epoch) })
+        }
+    }
+
+    private fun processLegacyUserQuery(query: String, epoch: Long) {
         visualError.value = false
         val trimmed = query.trim().replace(Regex("^(?:oye|hola|hey)\\s+adis[,!]?[ ]+", RegexOption.IGNORE_CASE), "")
         if (trimmed.isEmpty()) return
@@ -460,7 +483,12 @@ class AdisEngine private constructor(private val context: Application) {
 
             if (localResult != null && localResult.confidence >= 0.8f) {
                 if (localResult.accion != ActionType.NINGUNA) {
-                    localRouter.executePhoneAction(localResult.accion, localResult.mensaje)
+                    val dispatched = localRouter.executePhoneAction(localResult.accion, localResult.mensaje)
+                    val message = if (dispatched) "Solicitud enviada a Android; verifica la aplicación de destino." else "Android no pudo ejecutar la acción local."
+                    chatDao.insert(ChatMessage(sender = "adis", text = message, isError = !dispatched))
+                    speak(message)
+                    _statusBannerMessage.value = message
+                    return@launch
                 }
                 chatDao.insert(ChatMessage(sender = "adis", text = localResult.respuesta))
                 speak(localResult.respuesta)
@@ -469,9 +497,20 @@ class AdisEngine private constructor(private val context: Application) {
                 return@launch
             }
 
+            // Unknown imperative local requests must never leak into the generative fallback.
+            val commandPrefix = Regex("^(?:por favor )?(?:manda|mandale|envia|enviale|escribe|escribele|responde|contesta|contestale|lee|leeme|revisa|reproduce|transcribe|abre|inicia|llama|marca|pon|enciende|apaga|sube|baja|corta|cuelga)\\b")
+            if (commandPrefix.containsMatchIn(WakeWordMatcher.normalize(trimmed)) || !com.example.data.api.OnlineQueryPolicy.isExplicitExternalRequest(trimmed)) {
+                val clarification = "No entendí todos los datos de la orden local. Especifica una sola acción; no la enviaré a Gemini."
+                chatDao.insert(ChatMessage(sender = "adis", text = clarification))
+                speak(clarification)
+                _statusBannerMessage.value = clarification
+                return@launch
+            }
+
             // 4° Fallback to Gemini
-            val history = chatDao.getRecentMessages(6)
-            val result = geminiManager.processUserQuery(trimmed, history)
+            WakeWordForegroundService.resumeListening()
+            val result = geminiManager.processUserQuery(trimmed, emptyList())
+            if (epoch != interactionEpoch) return@launch // A newer wake/command owns the dialog.
 
             result.onSuccess { intentResult ->
                 handleIntentResult(intentResult)
@@ -735,7 +774,7 @@ class AdisEngine private constructor(private val context: Application) {
                 val wordsCount = transcript.split(Regex("\\s+")).size
                 if (wordsCount <= 40) {
                     chatDao.insert(ChatMessage(sender = "adis", text = transcript, actionType = "transcribir_audio"))
-                    actionLogDao.insert(ActionLog(action = "Transcribir audio", detail = transcript, success = true))
+                    actionLogDao.insert(ActionLog(action = "Transcribir audio", detail = "Transcripción completada", success = true))
                     speak(transcript)
                 } else {
                     val summaryResult = geminiManager.processUserQuery("Resume en 2 frases: $transcript", emptyList())
@@ -747,9 +786,9 @@ class AdisEngine private constructor(private val context: Application) {
                         startListening()
                     }
                 }
-            }.onFailure {
+            }.onFailure { failure ->
                 pendingPlayAudioAfterFailContact = targetAudio?.sender ?: contact
-                val msg = "No encontré el audio"
+                val msg = "No pude transcribir el audio: ${failure.message ?: "Error del proveedor"}"
                 chatDao.insert(ChatMessage(sender = "adis", text = msg, isError = true))
                 speak(msg) {
                     speak("¿Lo reproduzco?") {
@@ -990,7 +1029,7 @@ class AdisEngine private constructor(private val context: Application) {
             }
             when (result) {
                 is WhatsAppActionResult.Success -> {
-                    val confirmation = "Enviado a $contact"
+                    val confirmation = "Mensaje preparado en WhatsApp; verifica el envío en la aplicación"
                     chatDao.insert(ChatMessage(sender = "adis", text = confirmation, actionType = "enviar_mensaje"))
                     actionLogDao.insert(ActionLog(action = "Enviar mensaje", detail = "A $contact", success = true))
                     speak(confirmation)
@@ -1019,7 +1058,7 @@ class AdisEngine private constructor(private val context: Application) {
             }
             when (result) {
                 is PhoneCallResult.Success -> {
-                    val spokenMessage = "Llamando"
+                    val spokenMessage = result.message
                     chatDao.insert(ChatMessage(sender = "adis", text = spokenMessage, actionType = "llamar_normal"))
                     actionLogDao.insert(ActionLog(action = "Llamada", detail = contact, success = true))
                     speak(spokenMessage)
@@ -1043,7 +1082,7 @@ class AdisEngine private constructor(private val context: Application) {
             }
             when (result) {
                 is WhatsAppActionResult.Success -> {
-                    speak("Llamando")
+                    speak("Solicitud de llamada enviada a WhatsApp; verifica en la aplicación")
                 }
                 is WhatsAppActionResult.MultipleContactsFound -> {
                     handleMultipleContactsFound(ActionType.LLAMADA_WHATSAPP, result.contacts)
@@ -1062,7 +1101,7 @@ class AdisEngine private constructor(private val context: Application) {
             }
             when (result) {
                 is WhatsAppActionResult.Success -> {
-                    speak("Videollamando")
+                    speak("Solicitud de videollamada enviada a WhatsApp; verifica en la aplicación")
                 }
                 is WhatsAppActionResult.MultipleContactsFound -> {
                     handleMultipleContactsFound(ActionType.VIDEOLLAMAR, result.contacts)
@@ -1080,7 +1119,7 @@ class AdisEngine private constructor(private val context: Application) {
                 AdisNotificationListenerService.replyToNotification(context, contact, replyText)
             }
             if (replied) {
-                speak("Enviado")
+                speak("Respuesta solicitada a WhatsApp; verifica su entrega en la aplicación")
             } else {
                 executeSendMessage(contact, replyText)
             }

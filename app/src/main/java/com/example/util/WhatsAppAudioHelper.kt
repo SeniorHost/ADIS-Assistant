@@ -112,6 +112,8 @@ object WhatsAppAudioHelper {
         file: DocumentFile,
         customApiKey: String?
     ): Result<String> = withContext(Dispatchers.IO) {
+        val wait = com.example.data.api.GeminiQuota.cooldown.remainingSeconds()
+        if (wait > 0) return@withContext Result.failure(Exception("Cuota agotada (HTTP 429). Reintenta la transcripción en $wait segundos."))
         try {
             val bytes = context.contentResolver.openInputStream(file.uri)?.use { it.readBytes() }
                 ?: return@withContext Result.failure(Exception("No se pudo leer el archivo de audio"))
@@ -162,6 +164,11 @@ object WhatsAppAudioHelper {
                         .build()
 
                     httpClient.newCall(req).execute().use { resp ->
+                        if (resp.code == 429) {
+                            val seconds = com.example.data.api.GeminiQuota.cooldown.record429(resp.header("Retry-After"))
+                            return@withContext Result.failure(Exception("Cuota agotada (HTTP 429). Reintenta la transcripción en $seconds segundos."))
+                        }
+                        if (resp.code == 401 || resp.code == 403) return@withContext Result.failure(Exception(com.example.data.api.OnlineQueryPolicy.httpError(resp.code)))
                         if (resp.isSuccessful) {
                             val body = resp.body?.string() ?: ""
                             val json = JSONObject(body)

@@ -98,7 +98,7 @@ class WakeWordForegroundService : Service() {
         @Volatile
         private var instance: WakeWordForegroundService? = null
 
-        fun startService(context: Context) {
+        fun startService(context: Context): Boolean {
             val intent = Intent(context, WakeWordForegroundService::class.java).apply {
                 action = ACTION_START
             }
@@ -108,10 +108,44 @@ class WakeWordForegroundService : Service() {
                 } else {
                     context.startService(intent)
                 }
+                return true
             } catch (e: Exception) {
-                Log.e(TAG, "Error iniciando WakeWordForegroundService: ${e.message}", e)
+                Log.w(TAG, "Android rechazó iniciar el servicio de micrófono")
                 _lastErrorCode.value = "Android no permitió iniciar el micrófono. Abre ADIS y revisa sus permisos."
+                return false
             }
+        }
+
+        private data class CommandRequest(val onText: (String) -> Unit, val onError: (String) -> Unit, val onReady: () -> Unit)
+        private var queuedCommand: CommandRequest? = null
+
+        fun listenForCommand(context: Context, onText: (String) -> Unit, onError: (String) -> Unit, onReady: () -> Unit = {}): Boolean {
+            if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                onError("Falta permiso de micrófono. Abre ADIS y concédelo en el diagnóstico.")
+                return false
+            }
+            if (!VoskModelManager.isModelValid(VoskModelManager.getModelDirectory(context))) {
+                onError("Falta el modelo Vosk offline. Descárgalo desde Ajustes una vez; después no requiere Internet.")
+                return false
+            }
+            val request = CommandRequest(onText, onError, onReady)
+            val service = instance
+            if (service != null && _isServiceRunning.value && !service.isDestroyed) {
+                service.beginCommand(request)
+                return true
+            }
+            queuedCommand = request
+            if (!startService(context)) {
+                queuedCommand = null
+                onError(_lastErrorCode.value)
+                return false
+            }
+            return true
+        }
+
+        fun cancelCommandListening() {
+            queuedCommand = null
+            instance?.cancelCommand()
         }
 
         fun stopService(context: Context) {
@@ -179,6 +213,37 @@ class WakeWordForegroundService : Service() {
     private var pausedTimestamp = 0L
 
     private var lastPartialText = ""
+    @Volatile private var commandMode = false
+    private var commandRequest: CommandRequest? = null
+    @Volatile private var commandGeneration = 0L
+    private val commandTimeout = Runnable { finishCommand(null, "Se agotó el tiempo de escucha offline. Repite la orden.") }
+
+    private fun beginCommand(request: CommandRequest) {
+        cancelCommand()
+        commandRequest = request
+        commandMode = true
+        commandGeneration++
+        isPaused = false
+        _listeningState.value = "Preparando comando offline"
+        mainHandler.removeCallbacks(commandTimeout)
+        mainHandler.postDelayed(commandTimeout, 15000L)
+        initOrStartVosk()
+    }
+
+    private fun cancelCommand() {
+        commandGeneration++
+        commandMode = false
+        commandRequest = null
+        mainHandler.removeCallbacks(commandTimeout)
+        if (!isDestroyed) pauseListeningInternal("Fin de captura de comando")
+    }
+
+    private fun finishCommand(text: String?, error: String?) {
+        val request = commandRequest ?: return
+        cancelCommand()
+        if (!text.isNullOrBlank()) request.onText(text) else request.onError(error ?: "No se reconoció la orden offline.")
+    }
+
 
     private val stableHighMarkerRunnable = Runnable {
         if (!isDestroyed && !isPaused && _isServiceRunning.value && isModelLoaded) {
@@ -285,6 +350,8 @@ class WakeWordForegroundService : Service() {
         } catch (e: Exception) {
             Log.e(TAG, "Error en startForeground: ${e.message}", e)
             _lastErrorCode.value = "No se pudo iniciar el servicio de micrófono"
+            queuedCommand?.onError?.invoke(_lastErrorCode.value)
+            queuedCommand = null
             stopForegroundService()
             return START_NOT_STICKY
         }
@@ -306,7 +373,9 @@ class WakeWordForegroundService : Service() {
         mainHandler.postDelayed(watchdogRunnable, 10_000L)
 
         // Cargar modelo Vosk e iniciar escucha offline
-        initOrStartVosk()
+        val queued = queuedCommand
+        queuedCommand = null
+        if (queued != null) beginCommand(queued) else initOrStartVosk()
 
         return START_STICKY
     }
@@ -652,7 +721,13 @@ class WakeWordForegroundService : Service() {
 
                 mainHandler.post {
                     if (isPaused || isDestroyed) return@post
-                    _listeningState.value = "Escuchando offline"
+                    _lastErrorCode.value = "Ninguno"
+                    _listeningState.value = if (commandMode) "Escuchando comando offline" else "Escuchando activación offline"
+                    if (commandMode) {
+                        commandRequest?.onReady?.invoke()
+                        mainHandler.removeCallbacks(commandTimeout)
+                        mainHandler.postDelayed(commandTimeout, 8000L)
+                    }
                     updateNotification("Escuchando \"Oye Adis\" offline...")
                     lastAudioTimestamp = SystemClock.elapsedRealtime()
                     consecutiveErrors = 0
@@ -794,13 +869,14 @@ class WakeWordForegroundService : Service() {
     }
 
     private fun handleVoskPartialJson(jsonStr: String) {
+        if (commandMode) return
         try {
             val obj = JSONObject(jsonStr)
             val partial = obj.optString("partial", "").trim()
             if (partial.isNotBlank()) {
                 mainHandler.post {
                     val timeStr = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
-                    _lastHeardText.value = "\"$partial\"... ($timeStr)"
+                    _lastHeardText.value = "Audio procesado localmente"
                 }
                 val match = matchWake(partial)
                 if (match.matched) {
@@ -839,6 +915,15 @@ class WakeWordForegroundService : Service() {
                 candidateTexts.add(mainText)
             }
 
+            if (commandMode) {
+                val generation = commandGeneration
+                val text = mainText.ifBlank { candidateTexts.firstOrNull().orEmpty() }
+                if (text.isNotBlank()) mainHandler.post {
+                    if (commandMode && generation == commandGeneration && !isDestroyed) finishCommand(text, null)
+                }
+                return
+            }
+
             var matchedResult: WakeWordMatchResult? = null
             var bestText = ""
             for (text in candidateTexts) {
@@ -858,16 +943,16 @@ class WakeWordForegroundService : Service() {
             if (bestText.isNotBlank()) {
                 mainHandler.post {
                     val timeStr = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
-                    _lastHeardText.value = "\"$bestText\" ($timeStr)"
+                    _lastHeardText.value = if (matchedResult?.matched == true) "Activación reconocida offline" else "Audio sin activación"
                     consecutiveErrors = 0
                     
                     val activated = matchedResult?.matched == true
-                    val entry = HeardEntry(bestText, System.currentTimeMillis(), activated, if (activated) "Activado" else "No coincide")
+                    val entry = HeardEntry(if (activated) matchedResult?.matchedPhrase.orEmpty() else "Audio sin activación", System.currentTimeMillis(), activated, if (activated) "Activado" else "No coincide")
                     recentHeardEntries.value = (listOf(entry) + recentHeardEntries.value).take(20)
                     
                     if (activated) {
                         lastWakeDetectionTime.value = System.currentTimeMillis()
-                        lastWakeDetectionPhrase.value = bestText
+                        lastWakeDetectionPhrase.value = matchedResult?.matchedPhrase.orEmpty()
                         wakeDetectionCount.value = wakeDetectionCount.value + 1
                     }
                 }
@@ -955,6 +1040,7 @@ class WakeWordForegroundService : Service() {
 
     private fun stopForegroundService() {
         Log.d(TAG, "Deteniendo servicio y liberando recursos")
+        finishCommand(null, "El servicio offline se detuvo. Abre ADIS y reinícialo desde el diagnóstico.")
         isDestroyed = true
         _isServiceRunning.value = false
         _listeningState.value = "Detenido"
@@ -1001,6 +1087,7 @@ class WakeWordForegroundService : Service() {
     override fun onDestroy() {
         super.onDestroy()
         Log.d(TAG, "onDestroy() - Liberando todos los recursos de Vosk y AudioRecord")
+        finishCommand(null, "Android detuvo el servicio offline. Abre ADIS para reiniciarlo.")
         instance = null
         isDestroyed = true
         _isServiceRunning.value = false

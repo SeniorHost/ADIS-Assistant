@@ -54,7 +54,9 @@ data class PermissionStatus(
     val hasAccessibilityAccess: Boolean = false,
     val isBatteryOptimizationsIgnored: Boolean = false,
     val hasOverlayPermission: Boolean = false,
-    val hasCallPhone: Boolean = false
+    val hasCallPhone: Boolean = false,
+    val hasCamera: Boolean = false,
+    val hasAnswerCalls: Boolean = false
 )
 
 class AdisViewModel(application: Application) : AndroidViewModel(application) {
@@ -210,7 +212,9 @@ class AdisViewModel(application: Application) : AndroidViewModel(application) {
             hasAccessibilityAccess = hasAccessibilityAccess,
             isBatteryOptimizationsIgnored = isBatteryIgnored,
             hasOverlayPermission = hasOverlay,
-            hasCallPhone = hasCallPhone
+            hasCallPhone = hasCallPhone,
+            hasCamera = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED,
+            hasAnswerCalls = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && ContextCompat.checkSelfPermission(context, Manifest.permission.ANSWER_PHONE_CALLS) == PackageManager.PERMISSION_GRANTED
         )
 
         refreshCrashLog()

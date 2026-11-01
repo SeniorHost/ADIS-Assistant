@@ -27,6 +27,7 @@ object MessageIntentParser {
         if (trimmed.isEmpty()) return null
 
         val norm = WakeWordMatcher.normalize(trimmed)
+        if (norm in setOf("abre whatsapp", "abre el whatsapp", "abrir whatsapp", "inicia whatsapp", "iniciar whatsapp")) return null
 
         // Comando de envío explícito: funciona sin Gemini.
         // Mantener el contenido original del mensaje, incluidos acentos y puntuación.

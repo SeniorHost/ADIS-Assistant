@@ -28,14 +28,10 @@ class AdisVoiceManagerLifecycleTest {
 
     @Before fun setup() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val service = ResolveInfo().apply {
-            serviceInfo = ServiceInfo().apply {
-                packageName = "com.example.test.recognition"
-                name = "TestRecognitionService"
-            }
-        }
-        shadowOf(context.packageManager).addResolveInfoForIntent(Intent(RecognitionService.SERVICE_INTERFACE), service)
-        voice = AdisVoiceManager(context)
+        voice = AdisVoiceManager(context, object : OfflineCommandInput {
+            override fun start(onText: (String) -> Unit, onError: (String) -> Unit, onReady: () -> Unit): Boolean { onReady(); return true }
+            override fun stop() { }
+        })
         voice.onSpeechError = { errors++ }
         shadowOf(Looper.getMainLooper()).idle()
         voice.startListening()

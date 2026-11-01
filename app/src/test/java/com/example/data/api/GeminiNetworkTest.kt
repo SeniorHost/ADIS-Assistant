@@ -105,4 +105,21 @@ class GeminiNetworkTest {
         assertFalse(result.exceptionOrNull()!!.message!!.contains("secret"))
     }
 
+    @Test fun localCommandHistoryNeverLeavesTheDeviceWithAnExternalQuestion() = runBlocking {
+        var payload = ""
+        val api = manager(200, answer("Respuesta"), inspect = { request ->
+            val buffer = okio.Buffer(); request.body!!.writeTo(buffer); payload = buffer.readUtf8()
+        })
+        api.processUserQuery("Explica la gravedad", listOf(com.example.data.model.ChatMessage(sender = "user", text = "Llama a private-contact-local-only"))).getOrThrow()
+        assertTrue(payload.contains("Explica la gravedad"))
+        assertFalse(payload.contains("private-contact-local-only"))
+    }
+
+    @Test fun onlyExplicitExternalRequestsMayLeaveTheDevice() {
+        for (text in listOf("Abre WhatsApp", "Haz llamada a Patrick", "Quiero mandar un SMS a Patrick", "Puedes llamar a Patrick", "Patrick Pérez", "Enciende la luz"))
+            assertFalse(text, OnlineQueryPolicy.isExplicitExternalRequest(text))
+        for (text in listOf("Cuándo fue el último terremoto en Chile", "Explica la gravedad", "Resume este texto", "Haz un resumen de la fotosíntesis"))
+            assertTrue(text, OnlineQueryPolicy.isExplicitExternalRequest(text))
+    }
+
 }

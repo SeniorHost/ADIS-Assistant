@@ -1,173 +1,129 @@
 package com.example.ui.overlay
 
+import android.app.Application
+import android.app.KeyguardManager
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.PixelFormat
-import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
 import android.provider.Settings
 import android.view.Gravity
 import android.view.WindowManager
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.ui.platform.ComposeView
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleOwner
-import androidx.lifecycle.LifecycleRegistry
-import androidx.lifecycle.ViewModelStore
-import androidx.lifecycle.ViewModelStoreOwner
-import androidx.lifecycle.setViewTreeLifecycleOwner
-import androidx.lifecycle.setViewTreeViewModelStoreOwner
-import androidx.savedstate.SavedStateRegistry
-import androidx.savedstate.SavedStateRegistryController
-import androidx.savedstate.SavedStateRegistryOwner
-import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import androidx.core.content.ContextCompat
 import com.example.data.model.AssistantState
 import com.example.engine.AdisEngine
-import com.example.ui.components.AdisOverlayOrb
-import com.example.ui.theme.MyApplicationTheme
+import com.example.ui.components.EnergyOrbView
+import com.example.ui.components.OrbMotion
+import com.example.ui.components.OrbVisualState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
-class CustomLifecycleOwner : LifecycleOwner, SavedStateRegistryOwner, ViewModelStoreOwner {
-    private val lifecycleRegistry = LifecycleRegistry(this)
-    private val savedStateRegistryController = SavedStateRegistryController.create(this)
-    private val store = ViewModelStore()
-
-    override val lifecycle: Lifecycle get() = lifecycleRegistry
-    override val savedStateRegistry: SavedStateRegistry get() = savedStateRegistryController.savedStateRegistry
-    override val viewModelStore: ViewModelStore get() = store
-
-    init {
-        savedStateRegistryController.performRestore(null)
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
-    }
-
-    fun destroy() {
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
-        store.clear()
-    }
-}
-
-class OrbOverlayManager private constructor(private val context: android.app.Application) {
-    private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
-    private var overlayView: ComposeView? = null
-    private var lifecycleOwner: CustomLifecycleOwner? = null
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-
-    init {
-        scope.launch {
-            val engine = AdisEngine.getInstance(context)
-            combine(engine.assistantState, appVisible) { state, visible -> state != AssistantState.IDLE && !visible }.collectLatest { shouldShow ->
-                if (shouldShow) {
-                    showOverlay(engine)
-                } else {
-                    if (!appVisible.value) delay(1500L)
-                    if (appVisible.value || engine.assistantState.value == AssistantState.IDLE) {
-                        hideOverlay()
-                    }
-                }
+/** Single owner. Both conversation and this native window use the unchanged EnergyOrbView. */
+class OrbOverlayManager private constructor(private val context: Application) {
+    private val handler = Handler(Looper.getMainLooper())
+    private val engine = AdisEngine.getInstance(context)
+    private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+    private var view: EnergyOrbView? = null
+    private var attachFailure = ""
+    private var wakeRequested = false
+    private var amplitude = 0f
+    private val controller = OverlayController(object : OverlayWindow {
+        override fun show(): Boolean {
+            if (view != null) return true
+            val candidate = EnergyOrbView(context).apply {
+                contentDescription = "ADIS: toca para escuchar una orden offline"
+                setOnClickListener { engine.toggleListening() }
             }
-        }
-    }
-
-    private fun showOverlay(engine: AdisEngine) {
-        if (!Settings.canDrawOverlays(context)) return
-
-        if (overlayView == null && windowManager != null) {
-            val view = ComposeView(context).apply {
-                setBackgroundColor(android.graphics.Color.TRANSPARENT)
-                setContent {
-                    MyApplicationTheme {
-                        OverlayContent(engine)
-                    }
-                }
-            }
-
-            lifecycleOwner = CustomLifecycleOwner().apply {
-                view.setViewTreeLifecycleOwner(this)
-                view.setViewTreeSavedStateRegistryOwner(this)
-                view.setViewTreeViewModelStoreOwner(this)
-            }
-
-            val params = WindowManager.LayoutParams(
-                WindowManager.LayoutParams.WRAP_CONTENT,
-                WindowManager.LayoutParams.WRAP_CONTENT,
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
-                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-                else
-                    WindowManager.LayoutParams.TYPE_PHONE,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                        WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                        WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
-                PixelFormat.TRANSLUCENT
-            ).apply {
+            val size = (96 * context.resources.displayMetrics.density).toInt()
+            val params = WindowManager.LayoutParams(size, size, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+                PixelFormat.TRANSLUCENT).apply {
                 gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
                 y = (96 * context.resources.displayMetrics.density).toInt()
             }
-
-            try {
-                windowManager.addView(view, params)
-                overlayView = view
-            } catch (_: Exception) {
-                view.disposeComposition()
-                lifecycleOwner?.destroy()
-                lifecycleOwner = null
+            return try { windowManager.addView(candidate, params); view = candidate; true }
+            catch (error: Exception) {
+                attachFailure = error.javaClass.simpleName
+                if (candidate.isAttachedToWindow) try { windowManager.removeViewImmediate(candidate) } catch (_: Exception) { }
+                false
             }
+        }
+        override fun update(state: OrbVisualState, amplitude: Float) {
+            view?.let { it.state = state; it.amplitude = amplitude; it.invalidate() }
+        }
+        override fun hide() {
+            view?.let { try { windowManager.removeViewImmediate(it) } catch (_: Exception) { } }
+            view = null
+        }
+    })
+    private val endWakeLease = Runnable { wakeRequested = false; reconcile() }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    init {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) { reconcile() }
+        }
+        ContextCompat.registerReceiver(context, receiver, IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_USER_PRESENT)
+        }, ContextCompat.RECEIVER_NOT_EXPORTED)
+        scope.launch {
+            combine(engine.assistantState, engine.voiceManager.audioAmplitude, engine.audioLevel, engine.visualError, appVisible) { _, speech, mic, _, _ -> maxOf(speech, mic) }
+                .collect { amplitude = it; reconcile() }
         }
     }
 
-    private fun hideOverlay() {
-        if (overlayView != null && windowManager != null) {
-            try {
-                windowManager.removeView(overlayView)
-            } catch (e: Exception) {
-                e.printStackTrace()
-            }
-            overlayView?.disposeComposition()
-            overlayView = null
-            lifecycleOwner?.destroy()
-            lifecycleOwner = null
+    private fun requestWake() {
+        wakeRequested = true
+        controller.retry()
+        handler.removeCallbacks(endWakeLease)
+        handler.postDelayed(endWakeLease, 12000L)
+        reconcile() // Not dependent on the lifetime of a SPEAKING/IDLE StateFlow emission.
+    }
+
+    private fun reconcile() {
+        val interactive = (context.getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive
+        val unlocked = !(context.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked
+        val decision = OverlayPolicy.decide(appVisible.value, Settings.canDrawOverlays(context), interactive && unlocked,
+            engine.assistantState.value != AssistantState.IDLE, wakeRequested)
+        if (decision != OverlayPolicy.Decision.SHOW) controller.retry()
+        val showing = controller.render(decision, OrbMotion.state(engine.assistantState.value, engine.visualError.value), amplitude)
+        actualVisible = showing
+        _diagnostic.value = if (controller.failed) "No se pudo adjuntar el orbe ($attachFailure). Revisa Mostrar sobre otras apps y repite Oye ADIS."
+        else when (decision) {
+            OverlayPolicy.Decision.SHOW -> "Orbe adjunto a WindowManager"
+            OverlayPolicy.Decision.APP_VISIBLE -> "Orbe flotante oculto: ADIS está visible"
+            OverlayPolicy.Decision.PERMISSION_REQUIRED -> "Falta Mostrar sobre otras apps. Concédelo en Ajustes de ADIS."
+            OverlayPolicy.Decision.SCREEN_LOCKED -> "Pantalla apagada o bloqueada: desbloquea para mostrar el orbe"
+            OverlayPolicy.Decision.IDLE -> "En espera de activación; el orbe está retirado"
         }
     }
 
     companion object {
         private val appVisible = MutableStateFlow(false)
+        private val _diagnostic = MutableStateFlow("Overlay aún no inicializado")
+        val diagnostic: StateFlow<String> = _diagnostic
+        @Volatile private var actualVisible = false
+        @Volatile private var instance: OrbOverlayManager? = null
+        fun canLaunchUserInterface(): Boolean = appVisible.value || actualVisible
         fun setAppVisible(visible: Boolean) { appVisible.value = visible }
-        @Volatile
-        private var instance: OrbOverlayManager? = null
-
+        fun onWakeDetected(context: Context) {
+            init(context)
+            val manager = instance ?: return
+            if (Looper.myLooper() == Looper.getMainLooper()) manager.requestWake() else manager.handler.post { manager.requestWake() }
+        }
         fun init(context: Context) {
-            if (instance == null) {
-                synchronized(this) {
-                    if (instance == null) {
-                        instance = OrbOverlayManager(context.applicationContext as android.app.Application)
-                    }
-                }
+            if (instance == null) synchronized(this) {
+                if (instance == null) instance = OrbOverlayManager(context.applicationContext as Application)
             }
         }
     }
-}
-
-@Composable
-private fun OverlayContent(engine: AdisEngine) {
-    val state by engine.assistantState.collectAsState()
-    val bgAmplitude by engine.audioLevel.collectAsState()
-    val voiceAmplitude by engine.voiceManager.audioAmplitude.collectAsState()
-    val error by engine.visualError.collectAsState()
-    val amplitude = maxOf(bgAmplitude, voiceAmplitude)
-    AdisOverlayOrb(
-        state = state,
-        error = error,
-        amplitude = amplitude,
-        onClick = {
-            engine.toggleListening()
-        }
-    )
 }
