@@ -1,5 +1,8 @@
 package com.example.service
 
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -613,6 +616,9 @@ class WakeWordForegroundService : Service() {
                 )
                 val bufferSize = maxOf(minBufferSize, SAMPLE_RATE * 2) // ~1 segundo de buffer
 
+                if (ContextCompat.checkSelfPermission(this@WakeWordForegroundService, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                    throw SecurityException("Permiso de micrófono no concedido")
+                }
                 val record = AudioRecord(
                     MediaRecorder.AudioSource.VOICE_RECOGNITION,
                     SAMPLE_RATE,
@@ -750,6 +756,11 @@ class WakeWordForegroundService : Service() {
                     } else if (bytesRead < 0) {
                         throw IllegalStateException("AudioRecord devolvió $bytesRead")
                     }
+                }
+            } catch (e: SecurityException) {
+                mainHandler.post {
+                    _lastErrorCode.value = "Permiso de micrófono no concedido. Abre ADIS y revisa sus permisos."
+                    stopForegroundService()
                 }
             } catch (e: Exception) {
                 if (isActive && !isPaused && !isDestroyed) mainHandler.post {

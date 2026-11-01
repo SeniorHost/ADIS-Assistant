@@ -5,6 +5,7 @@ import android.app.RemoteInput
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.os.Build
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
@@ -165,7 +166,7 @@ class AdisNotificationListenerService : NotificationListenerService() {
                 if (p is Bundle) {
                     val msgText = p.getCharSequence("text")?.toString()?.trim() ?: ""
                     var sender = p.getCharSequence("sender")?.toString()?.trim()
-                    if (sender.isNullOrBlank()) {
+                    if (sender.isNullOrBlank() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                         val senderPerson = p.getParcelable<android.app.Person>("sender_person")
                         sender = senderPerson?.name?.toString()?.trim()
                     }
