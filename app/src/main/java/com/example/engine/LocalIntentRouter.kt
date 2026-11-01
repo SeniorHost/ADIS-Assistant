@@ -1,5 +1,6 @@
 package com.example.engine
 
+import com.example.commands.CommandRegistry
 import android.content.Context
 import android.content.Intent
 import android.hardware.camera2.CameraManager
@@ -107,13 +108,14 @@ class LocalIntentRouter(private val context: Context) {
     suspend fun route(rawQuery: String): AdisIntentResult? = withContext(Dispatchers.IO) {
         val query = normalize(rawQuery)
         val words = query.split(" ")
+        val utility = CommandRegistry.utility(rawQuery)
 
-        if (words.size > 12) {
+        if (words.size > 12 && utility == null) {
             return@withContext null
         }
 
-        if (query.startsWith("recuerda que ") || query.startsWith("guarda que ")) {
-            val content = rawQuery.removePrefix("recuerda que ").removePrefix("guarda que ").trim()
+        if (utility?.id == "remember") {
+            val content = utility.parameter
             if (content.isNotBlank()) {
                 db.memoryDao().insert(Memory(key = "manual", value = content))
                 return@withContext AdisIntentResult(
@@ -125,7 +127,7 @@ class LocalIntentRouter(private val context: Context) {
             }
         }
 
-        if (query.contains("que te dije de") || query.contains("que recuerdas de") || query.contains("que sabes de")) {
+        if (utility?.id == "recall") {
             val memories = db.memoryDao().getAllList()
             if (memories.isEmpty()) {
                 return@withContext AdisIntentResult(
@@ -145,8 +147,8 @@ class LocalIntentRouter(private val context: Context) {
             }
         }
 
-        if (query.startsWith("llamame ") || query.startsWith("mi nombre es ")) {
-            val name = rawQuery.removePrefix("llamame ").removePrefix("mi nombre es ").trim()
+        if (utility?.id == "nickname") {
+            val name = utility.parameter
             if (name.isNotBlank()) {
                 val current = db.userProfileDao().getProfile() ?: UserProfile()
                 db.userProfileDao().saveProfile(current.copy(nickname = name, userName = name))
@@ -159,20 +161,20 @@ class LocalIntentRouter(private val context: Context) {
             }
         }
 
-        if (query.startsWith("recuérdame ") || query.startsWith("recuérdame que ")) {
-            val reminderText = rawQuery.removePrefix("recuérdame que ").removePrefix("recuérdame ").trim()
+        if (query.startsWith("recuerdame ")) {
+            val reminderText = rawQuery.replace(Regex("^recu[eé]rdame (?:que )?", RegexOption.IGNORE_CASE), "").trim()
             val dueDate = System.currentTimeMillis() + 3600 * 1000L
             db.reminderDao().insert(Reminder(text = reminderText, dateTime = dueDate))
             return@withContext AdisIntentResult(
                 tipo = IntentType.COMANDO,
                 accion = ActionType.NINGUNA,
-                respuesta = "Recordatorio guardado",
+                respuesta = "Recordatorio guardado como nota; todavía no programo avisos",
                 confidence = 1.0f
             )
         }
 
-        if (query.startsWith("abre ") || query.startsWith("inicia ")) {
-            val appName = rawQuery.removePrefix("abre ").removePrefix("inicia ").trim()
+        if (utility?.id == "open_app") {
+            val appName = utility.parameter
             val pkg = resolveAppPackage(appName)
             if (pkg != null) {
                 return@withContext AdisIntentResult(
@@ -206,10 +208,7 @@ class LocalIntentRouter(private val context: Context) {
 
         for (intent in intentsList) {
             for (phrase in intent.phrases) {
-                val matchesWord = query == phrase ||
-                        query.startsWith("$phrase ") ||
-                        query.endsWith(" $phrase") ||
-                        query.contains(" $phrase ")
+                val matchesWord = query == phrase
 
                 if (matchesWord) {
                     var resp = intent.responses.random()
@@ -236,21 +235,11 @@ class LocalIntentRouter(private val context: Context) {
 
     private fun resolveAppPackage(appName: String): String? {
         val pm = context.packageManager
-        val apps = pm.getInstalledApplications(0)
+        val apps = pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+            .map { it.activityInfo.applicationInfo }.distinctBy { it.packageName }
         val normalizedTarget = normalize(appName)
-        var bestMatchPkg: String? = null
-        var minDistance = Int.MAX_VALUE
-
-        for (app in apps) {
-            val label = app.loadLabel(pm).toString()
-            val normLabel = normalize(label)
-            val dist = levenshtein(normalizedTarget, normLabel)
-            if (dist < minDistance && dist <= 3) {
-                minDistance = dist
-                bestMatchPkg = app.packageName
-            }
-        }
-        return bestMatchPkg
+        val matches = apps.filter { normalize(it.loadLabel(pm).toString()) == normalizedTarget }
+        return matches.singleOrNull()?.packageName
     }
 
     private fun levenshtein(lhs: CharSequence, rhs: CharSequence): Int {
@@ -274,7 +263,9 @@ class LocalIntentRouter(private val context: Context) {
 
     private fun evaluateMath(expression: String): String? {
         try {
-            val clean = expression.lowercase(Locale.ROOT)
+            val clean = Normalizer.normalize(expression, Normalizer.Form.NFD)
+                .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+                .lowercase(Locale.ROOT)
                 .replace("cuanto es", "")
                 .replace("por", "*")
                 .replace("mas", "+")
@@ -282,18 +273,18 @@ class LocalIntentRouter(private val context: Context) {
                 .replace("entre", "/")
                 .trim()
             if (clean.contains("+")) {
-                val parts = clean.split("+").map { it.trim().toDoubleOrNull() ?: 0.0 }
+                val parts = clean.split("+").map { it.trim().toDoubleOrNull() ?: return null }
                 return parts.sum().toString()
             } else if (clean.contains("-")) {
-                val parts = clean.split("-").map { it.trim().toDoubleOrNull() ?: 0.0 }
+                val parts = clean.split("-").map { it.trim().toDoubleOrNull() ?: return null }
                 if (parts.size >= 2) return (parts[0] - parts[1]).toString()
             } else if (clean.contains("*")) {
-                val parts = clean.split("*").map { it.trim().toDoubleOrNull() ?: 1.0 }
+                val parts = clean.split("*").map { it.trim().toDoubleOrNull() ?: return null }
                 var prod = 1.0
                 parts.forEach { prod *= it }
                 return prod.toString()
             } else if (clean.contains("/")) {
-                val parts = clean.split("/").map { it.trim().toDoubleOrNull() ?: 1.0 }
+                val parts = clean.split("/").map { it.trim().toDoubleOrNull() ?: return null }
                 if (parts.size >= 2 && parts[1] != 0.0) return (parts[0] / parts[1]).toString()
             }
         } catch (_: Exception) {}

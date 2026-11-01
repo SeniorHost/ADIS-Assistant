@@ -60,8 +60,14 @@ class AdisEngine private constructor(private val context: Context) {
     val settings: StateFlow<UserSettings> = _settings.asStateFlow()
 
     private val geminiManager = GeminiManager(
-        getCustomApiKey = { _settings.value.customApiKey }
+        getCustomApiKey = { _settings.value.customApiKey },
+        isConnected = {
+            val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+            manager.getNetworkCapabilities(manager.activeNetwork)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+        }
     )
+
+    val visualError = MutableStateFlow(false)
 
     private val _assistantState = MutableStateFlow(AssistantState.IDLE)
     val assistantState: StateFlow<AssistantState> = _assistantState.asStateFlow()
@@ -101,7 +107,7 @@ class AdisEngine private constructor(private val context: Context) {
             }
         }
         AdisAccessibilityService.onCallAutoStarted = { name ->
-            Log.d("AdisEngine", "Llamada de WhatsApp iniciada con $name")
+            Log.d("AdisEngine", "Llamada de WhatsApp iniciada")
         }
         AdisAccessibilityService.onAudioPlayStarted = {
             WakeWordForegroundService.pauseListening("Reproduciendo audio")
@@ -185,13 +191,14 @@ class AdisEngine private constructor(private val context: Context) {
         voiceManager.onSpeechRecognized = { recognizedText ->
             wakeWordTimeoutJob?.cancel()
             awaitingWakeCommand = false
-            Log.d("AdisEngine", "Texto reconocido: $recognizedText")
+            Log.d("AdisEngine", "Comando de voz recibido")
             if (_assistantState.value == AssistantState.LISTENING || _assistantState.value == AssistantState.THINKING) {
                 processUserQuery(recognizedText)
             }
         }
 
         voiceManager.onSpeechError = { errorMsg ->
+            visualError.value = true
             wakeWordTimeoutJob?.cancel()
             awaitingWakeCommand = false
             Log.w("AdisEngine", "Error de voz: $errorMsg")
@@ -237,6 +244,7 @@ class AdisEngine private constructor(private val context: Context) {
     }
 
     fun startListening() {
+        visualError.value = false
         _assistantState.value = AssistantState.LISTENING
         _statusBannerMessage.value = null
         voiceManager.startListening()
@@ -278,7 +286,8 @@ class AdisEngine private constructor(private val context: Context) {
     }
 
     fun processUserQuery(query: String) {
-        val trimmed = query.trim()
+        visualError.value = false
+        val trimmed = query.trim().replace(Regex("^(?:oye|hola|hey)\\s+adis[,!]?[ ]+", RegexOption.IGNORE_CASE), "")
         if (trimmed.isEmpty()) return
 
         val pendingContacts = _pendingMultipleContactsAction.value
@@ -378,7 +387,8 @@ class AdisEngine private constructor(private val context: Context) {
             }
 
             // 1° Check MessageIntentParser first
-            val msgIntent = MessageIntentParser.parse(trimmed)
+            val onlineFirst = com.example.data.api.OnlineQueryPolicy.routeOnlineFirst(trimmed)
+            val msgIntent = if (onlineFirst) null else MessageIntentParser.parse(trimmed)
             if (msgIntent != null) {
                 when (msgIntent.actionType) {
                     ActionType.ENVIAR_MENSAJE -> {
@@ -419,7 +429,7 @@ class AdisEngine private constructor(private val context: Context) {
             }
 
             // 2° Check CallIntentParser
-            val callIntent = CallIntentParser.parse(trimmed)
+            val callIntent = if (onlineFirst) null else CallIntentParser.parse(trimmed)
             if (callIntent != null) {
                 val contact = callIntent.contactName
                 if (contact == null) {
@@ -446,7 +456,7 @@ class AdisEngine private constructor(private val context: Context) {
             }
 
             // 3° Check LocalIntentRouter
-            val localResult = localRouter.route(trimmed)
+            val localResult = if (onlineFirst) null else localRouter.route(trimmed)
 
             if (localResult != null && localResult.confidence >= 0.8f) {
                 if (localResult.accion != ActionType.NINGUNA) {
@@ -466,6 +476,7 @@ class AdisEngine private constructor(private val context: Context) {
             result.onSuccess { intentResult ->
                 handleIntentResult(intentResult)
             }.onFailure { error ->
+                visualError.value = true
                 // Un error no debe abrir otra sesión de escucha ni repetir la pregunta.
                 wakeWordTimeoutJob?.cancel()
                 voiceManager.stopListening()
@@ -1077,14 +1088,15 @@ class AdisEngine private constructor(private val context: Context) {
     }
 
     fun speak(text: String, onDone: (() -> Unit)? = null) {
+        val spokenText = com.example.data.api.OnlineQueryPolicy.spokenAnswer(text)
         _assistantState.value = AssistantState.SPEAKING
         if (onDone != null) {
-            voiceManager.speak(text) {
+            voiceManager.speak(spokenText) {
                 _assistantState.value = AssistantState.IDLE
                 onDone.invoke()
             }
         } else {
-            voiceManager.speak(text) {
+            voiceManager.speak(spokenText) {
                 _assistantState.value = AssistantState.IDLE
                 WakeWordForegroundService.resumeListening()
             }

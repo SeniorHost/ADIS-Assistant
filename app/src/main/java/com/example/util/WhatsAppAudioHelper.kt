@@ -132,7 +132,7 @@ object WhatsAppAudioHelper {
 
             for (model in models) {
                 try {
-                    val url = "$BASE_URL/$model:generateContent?key=$apiKey"
+                    val url = "$BASE_URL/$model:generateContent"
                     val requestBody = JSONObject().apply {
                         val contents = JSONArray().apply {
                             val item = JSONObject().apply {
@@ -157,6 +157,7 @@ object WhatsAppAudioHelper {
                     val mediaType = "application/json; charset=utf-8".toMediaType()
                     val req = Request.Builder()
                         .url(url)
+                        .header("x-goog-api-key", apiKey)
                         .post(requestBody.toString().toRequestBody(mediaType))
                         .build()
 
@@ -177,14 +178,16 @@ object WhatsAppAudioHelper {
                         }
                     }
                 } catch (e: Exception) {
-                    lastError = e
-                    Log.w(TAG, "Excepción transcribiendo con $model: ${e.message}")
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    lastError = Exception("No se pudo conectar con el proveedor de transcripción.")
+                    Log.w(TAG, "No se pudo conectar con el proveedor de transcripción.")
                 }
             }
 
             Result.failure(lastError ?: Exception("No se pudo transcribir el audio"))
         } catch (e: Exception) {
-            Result.failure(e)
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            Result.failure(Exception("No se pudo leer o transcribir el audio. Revisa el acceso al archivo y la conexión."))
         }
     }
 }

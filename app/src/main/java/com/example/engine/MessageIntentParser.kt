@@ -44,15 +44,9 @@ object MessageIntentParser {
 
         // 1. D) DECIR QUÉ DICE UN AUDIO (transcribir y leer en voz alta)
         // Ej: "qué dice el audio que mandó {contacto}", "transcribe el audio de {contacto}", "de qué trata el audio de {contacto}", "resúmeme el audio"
-        val transcribeTriggers = listOf(
-            "transcribe el audio", "transcribeme el audio", "transcribe audio", "transcribir audio", "transcribir el audio",
-            "que dice el audio", "que dijo en el audio", "que dijo el audio", "que dice el audio que mando",
-            "que me dijo en el audio", "que me dijo por audio", "que me dejo en el audio", "que me dejo por audio",
-            "de que trata el audio", "leeme el audio", "lee el audio", "resumeme el audio", "resume el audio",
-            "que hay en el audio", "que mando en el audio"
-        )
+        val transcribeTriggers = com.example.commands.CommandRegistry.transcribeTriggers
         for (tr in transcribeTriggers) {
-            if (norm == tr || norm.startsWith("$tr ") || norm.endsWith(" $tr") || norm.contains(" $tr ")) {
+            if (norm == tr || norm.startsWith("$tr ")) {
                 val contact = extractContact(trimmed, listOf(tr, "de", "que mando", "que envio"))
                 return ParsedMessageIntent(ActionType.TRANSCRIBIR_AUDIO, contact)
             }
@@ -60,15 +54,9 @@ object MessageIntentParser {
 
         // 2. C) REPRODUCIR AUDIO (en el propio WhatsApp)
         // Ej: "reproduce el audio de {contacto}", "pon el audio de {contacto}", "play al audio", "dale play al audio", "escucha el audio", "tengo audios", "pon los audios sin escuchar"
-        val playTriggers = listOf(
-            "reproduce el audio", "reproduce audio", "reproducir el audio", "reproducir audio", "reproduceme el audio",
-            "pon el audio", "ponme el audio", "ponme el audio que mando", "pon el ultimo audio", "pon los audios",
-            "escucha el audio", "escuchemos el audio", "escuchar el audio",
-            "play al audio", "dale play al audio", "dale al audio", "dale play",
-            "reproduce el audio pendiente", "tengo audios", "hay audios", "pon los audios sin escuchar"
-        )
+        val playTriggers = com.example.commands.CommandRegistry.playTriggers
         for (tr in playTriggers) {
-            if (norm == tr || norm.startsWith("$tr ") || norm.endsWith(" $tr") || norm.contains(" $tr ")) {
+            if (norm == tr || norm.startsWith("$tr ")) {
                 val contact = extractContact(trimmed, listOf(tr, "de", "que mando", "que envio"))
                 return ParsedMessageIntent(ActionType.REPRODUCIR_AUDIO, contact)
             }
@@ -76,15 +64,9 @@ object MessageIntentParser {
 
         // 3. B) ABRIR CHAT
         // Ej: "abre el chat de {contacto}", "abre el whatsapp de {contacto}", "muéstrame el chat de {contacto}", "ve al chat de {contacto}"
-        val openChatTriggers = listOf(
-            "abre el chat", "abreme el chat", "abrir el chat", "abre chat", "abrir chat",
-            "abre el whatsapp", "abreme el whatsapp", "abre whatsapp", "abrir whatsapp",
-            "muestrame el chat", "muestra el chat", "mostrar chat", "muestrame el whatsapp",
-            "ve al chat", "vete al chat", "ir al chat", "vamos al chat",
-            "abreme lo que mando", "abre lo que mando", "abre el mensaje", "abreme el mensaje"
-        )
+        val openChatTriggers = com.example.commands.CommandRegistry.openChatTriggers
         for (tr in openChatTriggers) {
-            if (norm == tr || norm.startsWith("$tr ") || norm.endsWith(" $tr") || norm.contains(" $tr ")) {
+            if (norm == tr || norm.startsWith("$tr ")) {
                 val contact = extractContact(trimmed, listOf(tr, "de", "con", "que mando"))
                 return ParsedMessageIntent(ActionType.ABRIR_CHAT, contact)
             }
@@ -92,29 +74,17 @@ object MessageIntentParser {
 
         // 4. A) LEER MENSAJES (texto)
         // Ej: "léeme el mensaje de {contacto}", "qué dice {contacto}", "qué me escribió {contacto}", "tengo mensajes", "quién me escribió", etc.
-        val readSpecificTriggers = listOf(
-            "leeme el mensaje", "lee el mensaje", "leeme los mensajes", "lee los mensajes",
-            "lee lo que me escribio", "leeme lo que me escribio", "lee lo que mando", "leeme lo que mando",
-            "que me escribio", "que me mando", "que me puso", "que quiere",
-            "dime que dijo", "cuentame que me puso", "cuentame que dijo", "revisa el mensaje",
-            "revisame el mensaje", "que dice"
-        )
+        val readSpecificTriggers = com.example.commands.CommandRegistry.readSpecificTriggers
         for (tr in readSpecificTriggers) {
-            if (norm == tr || norm.startsWith("$tr ") || norm.endsWith(" $tr") || norm.contains(" $tr ")) {
+            if (norm == tr || norm.startsWith("$tr ")) {
                 val contact = extractContact(trimmed, listOf(tr, "de", "que mando", "que escribio"))
                 return ParsedMessageIntent(ActionType.LEER_MENSAJES, contact)
             }
         }
 
-        val generalReadTriggers = listOf(
-            "que mensajes tengo", "tengo mensajes", "tengo algo pendiente", "que me llego",
-            "quien me escribio", "leeme lo pendiente", "leeme los chats sin responder",
-            "revisa mis mensajes", "lee mis mensajes", "leer mensajes", "revisar mensajes",
-            "mis mensajes", "mensajes pendientes", "chats pendientes", "chats sin responder",
-            "tengo notificaciones", "leeme las notificaciones"
-        )
+        val generalReadTriggers = com.example.commands.CommandRegistry.generalReadTriggers
         for (tr in generalReadTriggers) {
-            if (norm == tr || norm.startsWith("$tr ") || norm.endsWith(" $tr") || norm.contains(" $tr ")) {
+            if (norm == tr || norm.startsWith("$tr ")) {
                 return ParsedMessageIntent(ActionType.LEER_MENSAJES, null)
             }
         }

@@ -131,7 +131,7 @@ class AdisNotificationListenerService : NotificationListenerService() {
                                 durationSec = duration
                             )
                             db.notificationDao().insert(item)
-                            Log.d(TAG, "Notificación guardada: $senderName -> '$msgBody' (audio=$isVoice, dur=$duration)")
+                            Log.d(TAG, "Notificación guardada")
                         }
                     }
                 } catch (e: Exception) {

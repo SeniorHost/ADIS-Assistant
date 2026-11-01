@@ -5,6 +5,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
+import kotlinx.coroutines.runBlocking
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
@@ -32,4 +33,14 @@ class LocalIntentRouterTest {
         // We can test via reflection or public methods if any, or verify intent router parsing
         assertNotNull(context)
     }
+    @Test fun spanishArithmeticHandlesAccents() = runBlocking {
+        val router = LocalIntentRouter(RuntimeEnvironment.getApplication())
+        assertEquals("Es 5.0", router.route("Cuánto es 2 más 3")?.respuesta)
+    }
+
+    @Test fun invalidOperandsNeverBecomeAnInventedZero() = runBlocking {
+        val router = LocalIntentRouter(RuntimeEnvironment.getApplication())
+        assertNull(router.route("Cuánto es una nube + 3"))
+    }
+
 }

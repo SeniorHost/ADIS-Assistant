@@ -30,6 +30,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
 class CustomLifecycleOwner : LifecycleOwner, SavedStateRegistryOwner, ViewModelStoreOwner {
@@ -62,13 +64,12 @@ class OrbOverlayManager(private val context: Context) {
     init {
         scope.launch {
             val engine = AdisEngine.getInstance(context)
-            engine.assistantState.collectLatest { state ->
-                val shouldShow = state != AssistantState.IDLE
+            combine(engine.assistantState, appVisible) { state, visible -> state != AssistantState.IDLE && !visible }.collectLatest { shouldShow ->
                 if (shouldShow) {
                     showOverlay(engine)
                 } else {
-                    delay(1500L)
-                    if (engine.assistantState.value == AssistantState.IDLE) {
+                    if (!appVisible.value) delay(1500L)
+                    if (appVisible.value || engine.assistantState.value == AssistantState.IDLE) {
                         hideOverlay()
                     }
                 }
@@ -104,7 +105,6 @@ class OrbOverlayManager(private val context: Context) {
                     WindowManager.LayoutParams.TYPE_PHONE,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                         WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                        WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
                         WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
                 PixelFormat.TRANSLUCENT
             ).apply {
@@ -115,8 +115,10 @@ class OrbOverlayManager(private val context: Context) {
             try {
                 windowManager.addView(view, params)
                 overlayView = view
-            } catch (e: Exception) {
-                e.printStackTrace()
+            } catch (_: Exception) {
+                view.disposeComposition()
+                lifecycleOwner?.destroy()
+                lifecycleOwner = null
             }
         }
     }
@@ -128,6 +130,7 @@ class OrbOverlayManager(private val context: Context) {
             } catch (e: Exception) {
                 e.printStackTrace()
             }
+            overlayView?.disposeComposition()
             overlayView = null
             lifecycleOwner?.destroy()
             lifecycleOwner = null
@@ -135,6 +138,8 @@ class OrbOverlayManager(private val context: Context) {
     }
 
     companion object {
+        private val appVisible = MutableStateFlow(false)
+        fun setAppVisible(visible: Boolean) { appVisible.value = visible }
         @Volatile
         private var instance: OrbOverlayManager? = null
 
@@ -153,9 +158,13 @@ class OrbOverlayManager(private val context: Context) {
 @Composable
 private fun OverlayContent(engine: AdisEngine) {
     val state by engine.assistantState.collectAsState()
-    val amplitude by engine.audioLevel.collectAsState()
+    val bgAmplitude by engine.audioLevel.collectAsState()
+    val voiceAmplitude by engine.voiceManager.audioAmplitude.collectAsState()
+    val error by engine.visualError.collectAsState()
+    val amplitude = maxOf(bgAmplitude, voiceAmplitude)
     AdisOverlayOrb(
         state = state,
+        error = error,
         amplitude = amplitude,
         onClick = {
             engine.toggleListening()

@@ -20,6 +20,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChatBubble
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.automirrored.filled.List
+import com.example.ui.screens.CommandsScreen
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -53,6 +55,7 @@ import com.example.ui.theme.TextSecondary
 enum class AdisTab(val title: String, val icon: ImageVector, val tag: String) {
     DASHBOARD("Dashboard", Icons.Default.Dashboard, "tab_dashboard"),
     CONVERSATION("Conversación", Icons.Default.ChatBubble, "tab_conversation"),
+    COMMANDS("Comandos", Icons.AutoMirrored.Filled.List, "tab_commands"),
     SETTINGS("Ajustes", Icons.Default.Settings, "tab_settings")
 }
 
@@ -106,6 +109,16 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleIntent(intent)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        com.example.ui.overlay.OrbOverlayManager.setAppVisible(true)
+    }
+
+    override fun onStop() {
+        com.example.ui.overlay.OrbOverlayManager.setAppVisible(false)
+        super.onStop()
     }
 
     override fun onResume() {
@@ -189,7 +202,8 @@ fun MainAppScreen(
                     viewModel = viewModel,
                     modifier = Modifier.fillMaxSize()
                 )
-                2 -> SettingsScreen(
+                2 -> CommandsScreen(viewModel, Modifier.fillMaxSize())
+                3 -> SettingsScreen(
                     viewModel = viewModel,
                     modifier = Modifier.fillMaxSize()
                 )

@@ -40,9 +40,9 @@
       "id": "capabilities",
       "phrases": ["que puedes hacer", "ayuda", "que sabes hacer", "cuales son tus funciones"],
       "responses": [
-        "Puedo hacer llamadas, mandar mensajes por WhatsApp, abrir apps, controlar ajustes, programar alarmas, recordar cosas y responder tus dudas.",
-        "Manejo llamadas, mensajes, recordatorios, control de hardware, música y consultas locales o con Gemini.",
-        "Soy una asistente completa: busco contactos, pongo alarmas, controlo el teléfono y te acompaño."
+        "Puedo gestionar llamadas y WhatsApp con sus permisos, abrir aplicaciones visibles, guardar notas y decir la hora. La pestaña Comandos muestra los requisitos y lo que aún no está implementado.",
+        "Puedo guardar notas, consultar mensajes recibidos y responder preguntas con Gemini cuando está configurado. Revisa Comandos para conocer los requisitos.",
+        "Puedo buscar contactos, abrir chats y leer notas. Las alarmas con hora y los controles de música todavía no tienen una ruta local completa."
       ]
     },
     {

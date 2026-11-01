@@ -1,13 +1,12 @@
 package com.example.data.api
 
-import android.util.Log
 import com.example.BuildConfig
 import com.example.data.model.ActionType
 import com.example.data.model.AdisIntentResult
 import com.example.data.model.ChatMessage
 import com.example.data.model.IntentType
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -15,300 +14,86 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
+import java.net.SocketTimeoutException
 import java.util.concurrent.TimeUnit
 
 class GeminiManager(
-    private val getCustomApiKey: suspend () -> String? = { null }
+    private val getCustomApiKey: suspend () -> String? = { null },
+    private val isConnected: () -> Boolean = { true },
+    private val client: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS)
+        .callTimeout(40, TimeUnit.SECONDS).build(),
+    private val baseUrl: String = "https://generativelanguage.googleapis.com/v1beta/models",
+    private val models: List<String> = listOf("gemini-3.5-flash-lite", "gemini-3.8-flash")
 ) {
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
-        .writeTimeout(20, TimeUnit.SECONDS)
-        .build()
-
-    companion object {
-        private const val TAG = "GeminiManager"
-        private const val MODEL_NAME = "gemini-3.5-flash-lite"
-        private const val FALLBACK_MODEL_NAME = "gemini-3.8-flash"
-        private const val BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models"
-
-        private val SYSTEM_INSTRUCTION = """
-            Eres Adis, una asistente virtual personal en español, breve y precisa. Para preguntas de actualidad, usa Google Search si está disponible. No inventes información reciente.
-            Tus confirmaciones deben ser de máximo 5 palabras ("Listo", "Llamando a Juan", "Enviado").
-            
-            Debes responder ÚNICAMENTE con un JSON válido con la siguiente estructura exacta:
-            {
-              "tipo": "comando" | "pregunta" | "solo_activacion",
-              "accion": "enviar_mensaje" | "llamar" | "videollamar" | "leer_mensajes" | "responder_mensaje" | "abrir_chat" | "reproducir_audio" | "transcribir_audio" | "ninguna",
-              "contacto": "nombre del contacto o null si no aplica",
-              "mensaje": "texto del mensaje o null si no aplica",
-              "respuesta": "tu respuesta verbal ultra concisa (máximo 5 palabras para confirmaciones de comandos)"
-            }
-            
-            Reglas importantes:
-            1. Si el usuario solo dice la activación ("Oye Adis", "Adis", "Hola Adis"):
-               - tipo: "solo_activacion"
-               - accion: "ninguna"
-               - contacto: null
-               - mensaje: null
-               - respuesta: "Dime"
-            2. Si solicita enviar un mensaje:
-               - tipo: "comando"
-               - accion: "enviar_mensaje"
-               - contacto: nombre
-               - mensaje: texto
-               - respuesta: "Enviando mensaje"
-            3. Si solicita llamar:
-               - tipo: "comando"
-               - accion: "llamar"
-               - contacto: nombre
-               - respuesta: "Llamando a [contacto]"
-            4. Si solicita videollamada:
-               - tipo: "comando"
-               - accion: "videollamar"
-               - contacto: nombre
-               - respuesta: "Videollamando a [contacto]"
-            5. Si solicita leer mensajes o notificaciones pendientes:
-               - tipo: "comando"
-               - accion: "leer_mensajes"
-               - contacto: nombre o null
-               - respuesta: "Revisando pendientes"
-            6. Si solicita abrir chat:
-               - tipo: "comando"
-               - accion: "abrir_chat"
-               - contacto: nombre o null
-               - respuesta: "Abriendo chat"
-            7. Si solicita reproducir un audio / nota de voz:
-               - tipo: "comando"
-               - accion: "reproducir_audio"
-               - contacto: nombre o null
-               - respuesta: "Reproduciendo audio"
-            8. Si solicita transcribir o saber qué dice un audio:
-               - tipo: "comando"
-               - accion: "transcribir_audio"
-               - contacto: nombre o null
-               - respuesta: "Transcribiendo audio"
-            9. Si solicita responder a un mensaje:
-               - tipo: "comando"
-               - accion: "responder_mensaje"
-               - contacto: nombre si se indica
-               - mensaje: texto de la respuesta
-               - respuesta: "Respondiendo"
-            10. Si es una pregunta o saludo general:
-               - tipo: "pregunta"
-               - accion: "ninguna"
-               - respuesta: respuesta informativa en español (2 o 3 oraciones cuando haga falta).
-        """.trimIndent()
-    }
-
-    suspend fun processUserQuery(
-        query: String,
-        conversationHistory: List<ChatMessage> = emptyList()
-    ): Result<AdisIntentResult> = withContext(Dispatchers.IO) {
-        val trimmedQuery = query.trim()
-        if (trimmedQuery.isEmpty()) {
-            return@withContext Result.failure(IllegalArgumentException("La consulta no puede estar vacía"))
-        }
-
-        val customKey = getCustomApiKey()?.trim()
-        val apiKey = if (!customKey.isNullOrEmpty()) {
-            customKey
-        } else {
-            try {
-                BuildConfig.GEMINI_API_KEY
-            } catch (e: Throwable) {
-                ""
-            }
-        }
-
-        if (apiKey.isEmpty() || apiKey == "MY_GEMINI_API_KEY") {
-            Log.w(TAG, "Clave GEMINI_API_KEY no configurada. Usando clasificador local.")
-            val localResult = classifyLocally(trimmedQuery)
-            val finalResult = if (localResult.tipo == IntentType.PREGUNTA) {
-                localResult.copy(respuesta = "Configura tu clave de Gemini en Ajustes para buscar información en internet.")
-            } else {
-                localResult
-            }
-            return@withContext Result.success(finalResult)
-        }
-
-        var lastError = "No se recibió una respuesta válida de Gemini."
-        // Direct request avoids listing all models for every question.
-        val modelsToTry = listOf(MODEL_NAME, FALLBACK_MODEL_NAME)
-        for (modelName in modelsToTry) {
-            val result = callGeminiWithModel(modelName, apiKey, trimmedQuery, conversationHistory)
-            if (result != null) {
-                return@withContext Result.success(result)
-            }
-            lastError = lastRequestError
-            // A credential/quota rejection applies to both models.
-            if (lastError.contains("HTTP 400") || lastError.contains("HTTP 401") || lastError.contains("HTTP 403") || lastError.contains("HTTP 429")) break
-        }
-
-        Result.failure(IllegalStateException(lastError))
-    }
-
-    @Volatile private var lastRequestError = "Error desconocido."
-
-    private suspend fun callGeminiWithModel(
-        modelName: String,
-        apiKey: String,
-        query: String,
-        history: List<ChatMessage>
-    ): AdisIntentResult? {
-        val delays = listOf(700L)
-        for (attempt in 0..1) {
-            try {
-                val url = "$BASE_URL/$modelName:generateContent"
-                val requestBodyJson = JSONObject().apply {
-                    val contentsArray = JSONArray()
-                    val recentHistory = history.filterNot { it.sender == "user" && it.text.trim() == query.trim() }.takeLast(2)
-                    for (msg in recentHistory) {
-                        val role = if (msg.sender == "user") "user" else "model"
-                        contentsArray.put(JSONObject().apply {
-                            put("role", role)
-                            put("parts", JSONArray().apply {
-                                put(JSONObject().apply { put("text", msg.text) })
-                            })
-                        })
-                    }
-                    contentsArray.put(JSONObject().apply {
-                        put("role", "user")
-                        put("parts", JSONArray().apply {
-                            put(JSONObject().apply { put("text", query) })
-                        })
-                    })
-                    put("contents", contentsArray)
-
-                    put("systemInstruction", JSONObject().apply {
-                        put("parts", JSONArray().apply {
-                            put(JSONObject().apply { put("text", SYSTEM_INSTRUCTION) })
-                        })
-                    })
-
-                    // Búsqueda opcional: algunos modelos/claves rechazan google_search.
-                    // Primero priorizar una respuesta funcional sin herramientas.
-                    put("generationConfig", JSONObject().apply {
-                        put("temperature", 0.2)
-                        put("maxOutputTokens", 900)
-                        // Sin thinkingLevel: no todos los modelos lo admiten.
-                    })
-                }
-
-                val mediaType = "application/json; charset=utf-8".toMediaType()
-                val request = Request.Builder()
-                    .url(url)
-                    .header("x-goog-api-key", apiKey)
-                    .post(requestBodyJson.toString().toRequestBody(mediaType))
-                    .build()
-
-                client.newCall(request).execute().use { response ->
-                    if (response.isSuccessful) {
-                        val responseBody = response.body?.string() ?: ""
-                        val jsonResponse = JSONObject(responseBody)
-                        val candidates = jsonResponse.optJSONArray("candidates")
-                        if (candidates != null && candidates.length() > 0) {
-                            val firstCandidate = candidates.getJSONObject(0)
-                            val content = firstCandidate.optJSONObject("content")
-                            val parts = content?.optJSONArray("parts")
-                            val textOutput = (0 until (parts?.length() ?: 0)).mapNotNull { idx -> parts?.optJSONObject(idx)?.optString("text") }.filter { it.isNotBlank() }.joinToString("\n")
-                            if (textOutput.isNotBlank()) {
-                                return parseJsonResponse(textOutput)
-                            }
-                            lastRequestError = "Respuesta vacía de Gemini; finalización: ${firstCandidate.optString("finishReason", "desconocida")}."
-                        }
-                    } else {
-                        val code = response.code
-                        val responseError = response.body?.string().orEmpty()
-                        lastRequestError = when (code) {
-                            400 -> "Solicitud de búsqueda no admitida por el modelo. HTTP 400."
-                            401, 403 -> "Clave de Gemini inválida o sin permisos. HTTP $code."
-                            404 -> "Modelo de Gemini no disponible. HTTP 404."
-                            429 -> "Se agotó la cuota de Gemini. HTTP 429."
-                            503, 500, 504 -> "Gemini está temporalmente ocupado. HTTP $code."
-                            else -> "Error de Gemini HTTP $code."
-                        }
-                        Log.w(TAG, "Gemini error HTTP $code modelo $modelName: ${responseError.take(400)}")
-                        if (code == 400 || code == 404) {
-                            val description = try { JSONObject(responseError).optJSONObject("error")?.optString("message") } catch (_: Exception) { null }
-                            if (!description.isNullOrBlank()) lastRequestError += " ${description.take(145)}"
-                        }
-                        if (code in listOf(503, 500, 504)) {
-                            if (attempt < delays.size) {
-                                delay(delays[attempt])
-                                continue
-                            }
-                        } else {
-                            return null
-                        }
-                    }
-                }
-            } catch (e: Exception) {
-                lastRequestError = "Conexión con Gemini: ${e.javaClass.simpleName}: ${e.message ?: "sin detalle"}"
-                Log.w(TAG, "Excepción llamando a Gemini con $modelName (intento $attempt): ${e.message}")
-                if (attempt < delays.size) {
-                    delay(delays[attempt])
-                    continue
-                }
-            }
-        }
-        return null
-    }
-
-    private fun parseJsonResponse(rawText: String): AdisIntentResult {
+    suspend fun processUserQuery(query: String, conversationHistory: List<ChatMessage> = emptyList()): Result<AdisIntentResult> = withContext(Dispatchers.IO) {
+        if (query.isBlank()) return@withContext Result.failure(IllegalArgumentException("La consulta está vacía."))
+        val key = getCustomApiKey()?.trim().takeUnless { it.isNullOrEmpty() }
+            ?: BuildConfig.GEMINI_API_KEY.trim()
+        if (key.isBlank() || key == "MY_GEMINI_API_KEY") return@withContext Result.failure(IllegalStateException("Configura una clave de Gemini en Ajustes. Una clave no habilita por sí sola búsquedas recientes."))
+        if (!isConnected()) return@withContext Result.failure(IOException("No hay una conexión a Internet validada. Los comandos locales siguen disponibles."))
+        val fresh = OnlineQueryPolicy.needsFreshSources(query)
         try {
-            var cleaned = rawText.trim()
-            if (cleaned.startsWith("```json")) {
-                cleaned = cleaned.removePrefix("```json")
+            for ((index, model) in models.withIndex()) {
+                val contents = JSONArray()
+                conversationHistory.takeLast(2).forEach { message ->
+                    if (message.text.trim() != query.trim()) contents.put(JSONObject().put("role", if (message.sender == "user") "user" else "model")
+                        .put("parts", JSONArray().put(JSONObject().put("text", message.text))))
+                }
+                contents.put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", query))))
+                val body = JSONObject().put("contents", contents)
+                    .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text",
+                        "Eres ADIS. Responde en español con precisión. Solo respondes preguntas: nunca ejecutas ni propones JSON de acciones del teléfono. No afirmes tener acceso a Internet o a datos recientes sin usar la herramienta de búsqueda. Si la consulta depende de actualidad, consulta fuentes y declara toda limitación; no inventes fechas o resultados."))))
+                    .put("generationConfig", JSONObject().put("temperature", 0.2).put("maxOutputTokens", 1200))
+                if (fresh) body.put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
+                val request = Request.Builder().url("$baseUrl/$model:generateContent")
+                    .header("x-goog-api-key", key).post(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType())).build()
+                client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        if ((response.code == 404 || (fresh && response.code == 400)) && index < models.lastIndex) return@use
+                        return@withContext Result.failure(IllegalStateException(OnlineQueryPolicy.httpError(response.code)))
+                    }
+                    val json = JSONObject(response.body?.string().orEmpty())
+                    val candidate = json.optJSONArray("candidates")?.optJSONObject(0)
+                        ?: return@withContext Result.failure(IllegalStateException("El proveedor no devolvió una respuesta; puede haber aplicado un filtro de seguridad."))
+                    val parts = candidate.optJSONObject("content")?.optJSONArray("parts")
+                    val text = (0 until (parts?.length() ?: 0)).mapNotNull { parts?.optJSONObject(it)?.takeUnless { p -> p.optBoolean("thought") }?.optString("text") }
+                        .filter { it.isNotBlank() }.joinToString("\n").trim()
+                    if (text.isBlank()) return@withContext Result.failure(IllegalStateException("El proveedor devolvió una respuesta vacía o bloqueada."))
+                    val grounding = candidate.optJSONObject("groundingMetadata")
+                    val chunks = grounding?.optJSONArray("groundingChunks")
+                    val supports = grounding?.optJSONArray("groundingSupports")
+                    val used = mutableSetOf<Int>()
+                    for (i in 0 until (supports?.length() ?: 0)) {
+                        val support = supports?.optJSONObject(i) ?: continue
+                        val segment = support.optJSONObject("segment")?.optString("text")
+                        if (segment.isNullOrBlank() || !text.contains(segment)) continue
+                        val indices = support.optJSONArray("groundingChunkIndices") ?: continue
+                        for (j in 0 until indices.length()) used.add(indices.optInt(j, -1))
+                    }
+                    val sources = used.sorted().mapNotNull { i ->
+                        val web = chunks?.optJSONObject(i)?.optJSONObject("web") ?: return@mapNotNull null
+                        val uri = web.optString("uri")
+                        if (!uri.startsWith("https://") || uri.any { it.isWhitespace() }) return@mapNotNull null
+                        "${web.optString("title", "Fuente")}: $uri"
+                    }.distinct()
+                    val answer = if (fresh && sources.isEmpty()) {
+                        if (com.example.util.WakeWordMatcher.normalize(query).contains("sismo") || com.example.util.WakeWordMatcher.normalize(query).contains("terremoto")) OnlineQueryPolicy.UNVERIFIED
+                        else "No pude verificar información reciente con fuentes actualizadas. No puedo confirmar fechas ni resultados de esta consulta."
+                    } else text + if (sources.isNotEmpty()) "\n\nFuentes:\n" + sources.joinToString("\n") else ""
+                    return@withContext Result.success(AdisIntentResult(IntentType.PREGUNTA, ActionType.NINGUNA, respuesta = answer))
+                }
             }
-            if (cleaned.startsWith("```")) {
-                cleaned = cleaned.removePrefix("```")
-            }
-            if (cleaned.endsWith("```")) {
-                cleaned = cleaned.removeSuffix("```")
-            }
-            cleaned = cleaned.trim()
-
-            val json = JSONObject(cleaned.substring(cleaned.indexOf("{").coerceAtLeast(0), (cleaned.lastIndexOf("}") + 1).coerceAtLeast(cleaned.length.takeIf { cleaned.lastIndexOf("}") < 0 } ?: 0)))
-            val tipoStr = json.optString("tipo", "pregunta").lowercase()
-            val accionStr = json.optString("accion", "ninguna").lowercase()
-            val contacto = if (json.isNull("contacto")) null else json.optString("contacto").takeIf { it.isNotBlank() }
-            val mensaje = if (json.isNull("mensaje")) null else json.optString("mensaje").takeIf { it.isNotBlank() }
-            val respuesta = json.optString("respuesta", "Entendido").trim()
-
-            val tipo = when (tipoStr) {
-                "comando" -> IntentType.COMANDO
-                "solo_activacion" -> IntentType.SOLO_ACTIVACION
-                else -> IntentType.PREGUNTA
-            }
-
-            val accion = when (accionStr) {
-                "enviar_mensaje" -> ActionType.ENVIAR_MENSAJE
-                "llamar", "llamar_normal" -> ActionType.LLAMADA_NORMAL
-                "llamar_whatsapp" -> ActionType.LLAMADA_WHATSAPP
-                "videollamar" -> ActionType.VIDEOLLAMAR
-                "leer_mensajes" -> ActionType.LEER_MENSAJES
-                "responder_mensaje" -> ActionType.RESPONDER_MENSAJE
-                "abrir_chat" -> ActionType.ABRIR_CHAT
-                "reproducir_audio" -> ActionType.REPRODUCIR_AUDIO
-                "transcribir_audio" -> ActionType.TRANSCRIBIR_AUDIO
-                else -> ActionType.NINGUNA
-            }
-
-            return AdisIntentResult(
-                tipo = tipo,
-                accion = accion,
-                contacto = contacto,
-                mensaje = mensaje,
-                respuesta = respuesta
-            )
+            Result.failure(IllegalStateException("No hay un modelo disponible para esta consulta."))
+        } catch (e: CancellationException) { throw e
+        } catch (e: SocketTimeoutException) {
+            Result.failure(IOException("El proveedor tardó demasiado en responder. Inténtalo más tarde."))
+        } catch (e: IOException) {
+            Result.failure(IOException("No se pudo conectar con el proveedor. Revisa la conexión, DNS o VPN."))
         } catch (e: Exception) {
-            Log.w(TAG, "Error parseando JSON de Gemini: ${e.message}. Texto: $rawText")
-            return AdisIntentResult(
-                tipo = IntentType.PREGUNTA,
-                accion = ActionType.NINGUNA,
-                respuesta = rawText.trim().take(1500)
-            )
+            // Never expose provider bodies, request URLs, user history or keys in logs/errors.
+            Result.failure(IllegalStateException("La respuesta del proveedor no tenía un formato válido."))
         }
     }
 

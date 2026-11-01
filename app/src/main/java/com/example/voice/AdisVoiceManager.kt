@@ -53,6 +53,7 @@ class AdisVoiceManager(
     private var activeUtteranceId: String? = null
     private var recognitionActive = false
     private var recognitionGeneration = 0L
+    private val speechPulseEnd = Runnable { _audioAmplitude.value = 0f }
     private val speechTimeoutRunnable = Runnable { finishSpeech(activeUtteranceId) }
 
     private fun finishSpeech(id: String?) {
@@ -61,6 +62,8 @@ class AdisVoiceManager(
         mainHandler.removeCallbacks(speechTimeoutRunnable)
         try { textToSpeech?.stop() } catch (_: Exception) { }
         _isSpeaking.value = false
+        _audioAmplitude.value = 0f
+        mainHandler.removeCallbacks(speechPulseEnd)
         val callback = pendingSpeechCompletionCallback
         pendingSpeechCompletionCallback = null
         if (callback != null) callback() else WakeWordForegroundService.resumeListening()
@@ -99,6 +102,15 @@ class AdisVoiceManager(
                         }
                     }
 
+                    // Timing supplied by the TTS engine at playback, not a fabricated audio waveform.
+                    override fun onRangeStart(utteranceId: String?, start: Int, end: Int, frame: Int) {
+                        mainHandler.post {
+                            if (utteranceId != activeUtteranceId || !_isSpeaking.value) return@post
+                            _audioAmplitude.value = 0.8f
+                            mainHandler.removeCallbacks(speechPulseEnd)
+                            mainHandler.postDelayed(speechPulseEnd, 120L)
+                        }
+                    }
                     override fun onDone(utteranceId: String?) {
                         mainHandler.post {
                             finishSpeech(utteranceId)
@@ -161,6 +173,8 @@ class AdisVoiceManager(
      * Usado internamente por startListening().
      */
     fun stopSpeakingSilently() {
+        mainHandler.removeCallbacks(speechPulseEnd)
+        _audioAmplitude.value = 0f
         activeUtteranceId = null
         mainHandler.removeCallbacks(speechTimeoutRunnable)
         pendingSpeechCompletionCallback = null

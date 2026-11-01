@@ -200,7 +200,7 @@ class WakeWordForegroundService : Service() {
             if (current.isNotBlank()) {
                 val match = matchWake(current)
                 if (match.matched && match.isJustActivation) {
-                    Log.d(TAG, "Activación anticipada por inercia de parcial (700ms): '$current'")
+                    Log.d(TAG, "Activación anticipada por parcial")
                     mainHandler.post {
                         if (isPaused || isDestroyed) return@post
                         pauseListeningInternal("Activación anticipada por parcial")
@@ -872,14 +872,10 @@ class WakeWordForegroundService : Service() {
                     }
                 }
 
-                Log.d(TAG, "Resultado final de Vosk seleccionado: '$bestText'")
+                Log.d(TAG, "Resultado final de Vosk procesado")
 
                 if (matchedResult?.matched == true) {
-                    Log.d(
-                        TAG,
-                        "¡Palabra de activación detectada! matchedPhrase='${matchedResult.matchedPhrase}', " +
-                                "remainingCommand='${matchedResult.remainingCommand}', isJustActivation=${matchedResult.isJustActivation}"
-                    )
+                    Log.d(TAG, "Palabra de activación detectada")
 
                     mainHandler.post {
                         if (isPaused || isDestroyed) return@post

@@ -59,6 +59,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -87,6 +90,7 @@ fun ConversationScreen(
     viewModel: AdisViewModel,
     modifier: Modifier = Modifier
 ) {
+    val orbError by viewModel.engine.visualError.collectAsState()
     val assistantState by viewModel.assistantState.collectAsState()
     val chatMessages by viewModel.chatMessages.collectAsState()
     val micAmplitude by viewModel.voiceManager.audioAmplitude.collectAsState()
@@ -156,6 +160,7 @@ fun ConversationScreen(
         ) {
             AssistantOrb(
                 state = assistantState,
+                error = orbError,
                 amplitude = amplitude,
                 onClick = { viewModel.toggleListening() },
                 modifier = Modifier.padding(vertical = 4.dp)
@@ -463,7 +468,17 @@ fun ChatMessageBubble(
         ) {
             Column(modifier = Modifier.padding(12.dp)) {
                 Text(
-                    text = message.text,
+                    text = remember(message.text) {
+                        buildAnnotatedString {
+                            var offset = 0
+                            Regex("https://[^\\s]+").findAll(message.text).forEach { match ->
+                                append(message.text.substring(offset, match.range.first))
+                                withLink(LinkAnnotation.Url(match.value)) { append(match.value) }
+                                offset = match.range.last + 1
+                            }
+                            append(message.text.substring(offset))
+                        }
+                    },
                     color = TextPrimary,
                     fontSize = 14.sp,
                     lineHeight = 19.sp
