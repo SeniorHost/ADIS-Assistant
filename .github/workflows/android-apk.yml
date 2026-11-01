@@ -2,12 +2,12 @@ name: Validate ADIS beta APK
 on:
   workflow_dispatch:
   push:
-    branches: [dev/adis-stability-voice-recovery-20261031]
+    branches: [dev/adis-orb-commands-online-beta]
 permissions:
   contents: read
 jobs:
   build:
-    if: github.ref == 'refs/heads/dev/adis-stability-voice-recovery-20261031'
+    if: github.ref == 'refs/heads/dev/adis-orb-commands-online-beta'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -32,6 +32,7 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
             "platform-tools" \
             "platforms;android-36" \
+            "platforms;android-36.1" \
             "build-tools;36.0.0"
       - name: Crear configuracion de prueba
         run: |

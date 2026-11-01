@@ -55,7 +55,7 @@ class CustomLifecycleOwner : LifecycleOwner, SavedStateRegistryOwner, ViewModelS
     }
 }
 
-class OrbOverlayManager(private val context: Context) {
+class OrbOverlayManager private constructor(private val context: android.app.Application) {
     private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
     private var overlayView: ComposeView? = null
     private var lifecycleOwner: CustomLifecycleOwner? = null
@@ -147,7 +147,7 @@ class OrbOverlayManager(private val context: Context) {
             if (instance == null) {
                 synchronized(this) {
                     if (instance == null) {
-                        instance = OrbOverlayManager(context.applicationContext)
+                        instance = OrbOverlayManager(context.applicationContext as android.app.Application)
                     }
                 }
             }

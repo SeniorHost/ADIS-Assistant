@@ -41,9 +41,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-class AdisEngine private constructor(private val context: Context) {
+class AdisEngine private constructor(private val context: Application) {
 
-    private val application = context.applicationContext as Application
+    private val application = context
     private val db = AdisDatabase.getInstance(application)
     private val chatDao = db.chatDao()
     private val actionLogDao = db.actionLogDao()
@@ -1109,7 +1109,7 @@ class AdisEngine private constructor(private val context: Context) {
 
         fun getInstance(context: Context): AdisEngine {
             return instance ?: synchronized(this) {
-                instance ?: AdisEngine(context).also { instance = it }
+                instance ?: AdisEngine(context.applicationContext as Application).also { instance = it }
             }
         }
     }

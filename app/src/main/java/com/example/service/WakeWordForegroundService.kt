@@ -273,7 +273,7 @@ class WakeWordForegroundService : Service() {
         // Llamar a startForeground de inmediato
         try {
             val notification = createNotification("Adis está escuchando (\"Oye Adis\")...")
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 startForeground(
                     NOTIFICATION_ID,
                     notification,

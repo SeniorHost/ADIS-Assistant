@@ -45,3 +45,12 @@ Los tests HTTP usan un interceptor local con respuestas simuladas. No se utiliz�
 Durante una ejecución apareció el diagnóstico no bloqueante de KSP/IntelliJ AWT ya observado en la beta anterior. No se desactivaron pruebas ni reglas de lint para superarlo; las tareas y todas las pruebas finalizaron correctamente.
 
 Se mantiene el cliente generateContent y los modelos anteriores documentados (gemini-3.5-flash-lite y gemini-3.8-flash). Las referencias HTTPS respaldadas se pueden abrir desde el chat; el TTS remite a ellas en pantalla.
+
+
+## Revisión de advertencias previa a entrega autorizada
+
+Se revisaron las 88 advertencias originales. Se corrigió el límite de API del tipo de servicio de micrófono (Android 11/API 30) y se garantizó por tipo Application que los singletons AdisEngine y OrbOverlayManager no retienen una Activity. No cambia la geometría, colores ni animación del orbe.
+
+La solicitud de excepción de batería es opcional y se inicia por una acción del usuario, para la escucha continua. Se conserva su funcionalidad; esta entrega es una beta, no una publicación en tienda. Los avisos restantes son de estilo, recursos, versiones disponibles y comprobaciones de SDK redundantes. No se cambiaron dependencias ni se suprimieron reglas.
+
+Validación local tras la revisión: 61 pruebas, 0 fallos, 0 errores, 0 omitidas. Lint: 0 errores, 85 advertencias y 1 sugerencia. Workflow restringido a dev/adis-orb-commands-online-beta, con pruebas, lint y compilación obligatorios antes de subir APK.
