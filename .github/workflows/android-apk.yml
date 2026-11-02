@@ -1,14 +1,14 @@
-name: Validate ADIS offline-first APK
-run-name: ADIS Offline-first ${{ github.sha }}
+name: Validate ADIS Premium Voice beta
+run-name: ADIS Premium Voice ${{ github.sha }}
 on:
   workflow_dispatch:
   push:
-    branches: [fix/adis-offline-first-s21-android15]
+    branches: [dev/adis-premium-continuous-voice]
 permissions:
   contents: read
 jobs:
   build:
-    if: github.ref == 'refs/heads/fix/adis-offline-first-s21-android15'
+    if: github.ref == 'refs/heads/dev/adis-premium-continuous-voice'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -16,19 +16,24 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Verificar origen offline-first
+      - name: Verificar origen Premium Voice
         env:
-          RECOVERY_COMMIT: 97a41044d74b9a32848865157ad322f0865bc055
+          PREMIUM_COMMIT: 6fcaaba7907f903212dbd5925c3c2fbd5062f97c
+          BASE_COMMIT: e2c393dfff59cdfb185b3da118d160144eec7ffe
         run: |
           python - <<'PYCODE'
           import json, os, pathlib, subprocess
           def git(*args): return subprocess.check_output(["git", *args], text=True).strip()
           head = git("rev-parse", "HEAD")
-          expected = os.environ["RECOVERY_COMMIT"]
+          expected = os.environ["PREMIUM_COMMIT"]
+          base = os.environ["BASE_COMMIT"]
+          assert os.environ["GITHUB_REF_NAME"] == "dev/adis-premium-continuous-voice"
           assert head == os.environ["GITHUB_SHA"], "El checkout no corresponde al commit de la ejecución"
           subprocess.run(["git", "merge-base", "--is-ancestor", expected, head], check=True)
-          subprocess.run(["git", "diff", "--exit-code", expected, head, "--", "app"], check=True)
-          provenance = {"recovery_commit": expected, "build_commit": head, "branch": os.environ["GITHUB_REF_NAME"], "run_id": os.environ["GITHUB_RUN_ID"]}
+          subprocess.run(["git", "merge-base", "--is-ancestor", base, expected], check=True)
+          subprocess.run(["git", "diff", "--exit-code", expected, head, "--", "app", "gradle", "build.gradle.kts", "settings.gradle.kts", "gradle.properties", "gradlew", "gradlew.bat"], check=True)
+          assert not git("status", "--porcelain"), "El checkout inicial debe estar limpio"
+          provenance = {"premium_commit": expected, "base_commit": base, "build_commit": head, "branch": os.environ["GITHUB_REF_NAME"], "run_id": os.environ["GITHUB_RUN_ID"]}
           pathlib.Path("BUILD_PROVENANCE.json").write_text(json.dumps(provenance, indent=2))
           print(json.dumps(provenance, indent=2))
           PYCODE
@@ -68,9 +73,9 @@ jobs:
             -validity 10000 \
             -dname "CN=Android Debug,O=Android,C=US" \
             -noprompt
-      - name: Validar y compilar ADIS beta
-        run: gradle testDebugUnitTest lintDebug assembleDebug --continue --stacktrace --no-daemon
-      - name: Verificar resultados offline-first
+      - name: Ejecutar pruebas y Android Lint
+        run: gradle testDebugUnitTest lintDebug --continue --stacktrace --no-daemon
+      - name: Verificar 137 pruebas y Lint
         run: |
           python - <<'PYCODE'
           import collections, json, pathlib, xml.etree.ElementTree as E
@@ -80,7 +85,10 @@ jobs:
           for path in reports:
               suite = E.parse(path).getroot()
               totals.update({key: int(suite.get(key, 0)) for key in ("tests", "failures", "errors", "skipped")})
-          assert totals["tests"] >= 98, totals
+          assert totals["tests"] == 137, totals
+          expected_suites = {"ContinuousVoiceSessionTest", "ContinuousOfflineIntegrationTest", "VoiceCalibrationSessionTest", "VoiceSettingsStoreTest", "VoskTranscriptParserTest", "MicrophoneRecoveryTest", "OrbPresentationTest", "OverlayActivationTest", "OfflineInputRecoveryTest"}
+          actual_suites = {E.parse(p).getroot().get("name", "").split(".")[-1] for p in reports}
+          assert expected_suites <= actual_suites, expected_suites - actual_suites
           assert all(totals[key] == 0 for key in ("failures", "errors", "skipped")), totals
           lint = E.parse("app/build/reports/lint-results-debug.xml").getroot()
           severity = collections.Counter(issue.get("severity") for issue in lint.findall("issue"))
@@ -89,6 +97,11 @@ jobs:
           pathlib.Path("VALIDATION_SUMMARY.json").write_text(json.dumps(summary, indent=2))
           print(json.dumps(summary, indent=2))
           PYCODE
+      - name: Compilar beta validada
+        run: gradle assembleDebug --stacktrace --no-daemon
+      - name: Verificar firma APK
+        run: |
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs app/build/outputs/apk/debug/app-debug.apk
       - name: Calcular identidad de la APK
         run: |
           cp BUILD_PROVENANCE.json VALIDATION_SUMMARY.json app/build/outputs/apk/debug/
@@ -98,7 +111,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ADIS-OfflineFirst-Validation-${{ github.sha }}
+          name: ADIS-PremiumVoice-Validation-${{ github.sha }}
           path: |
             app/build/reports/tests/
             app/build/test-results/
@@ -107,7 +120,7 @@ jobs:
       - name: Guardar APK
         uses: actions/upload-artifact@v4
         with:
-          name: ADIS-OfflineFirst-APK-${{ github.sha }}
+          name: ADIS-PremiumVoice-APK-${{ github.sha }}
           path: app/build/outputs/apk/debug/
           if-no-files-found: error
           retention-days: 30
